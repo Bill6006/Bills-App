@@ -412,3 +412,18 @@ button.row:active { background: var(--surface-2); }
 .drag-handle { color: var(--faint); cursor: grab; touch-action: none; display: grid; place-items: center; width: 28px; height: 36px; }
 .drag-handle svg { width: 18px; height: 18px; }
 .dragging { opacity: .9; box-shadow: var(--shadow-2); position: relative; z-index: 5; background: var(--surface-2); }
+
+/* Live "what this does to Unassigned" preview in editors */
+.impact { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 15px; border: 1px solid var(--line-2); background: color-mix(in oklab, var(--surface-2) 70%, transparent); }
+.impact-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.impact-rows { display: flex; flex-direction: column; gap: 6px; }
+.impact-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-variant-numeric: tabular-nums; }
+.impact-vals { display: inline-flex; align-items: baseline; gap: 6px; flex-wrap: wrap; justify-content: flex-end; text-align: right; }
+.impact-vals .was { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.impact-diff { font-size: 12px; font-weight: 800; }
+.impact-diff.neg { color: var(--bad); }
+.impact-diff.pos { color: var(--save); }
+.impact-fixes { margin: 6px 0 2px; padding-left: 18px; }
+.impact-when { white-space: nowrap; }
+.impact-more { display: block; margin-top: 6px; color: var(--muted); }
+.impact-fixes li { margin: 2px 0; }

@@ -15,6 +15,8 @@ import { Sheet } from '../../components/Sheet';
 import { Amount, Chip, Meter, Money, Note } from '../../components/bits';
 import { DateInput, Field, MoneyInput, NumberInput, Segmented, Switch, TextInput } from '../../components/controls';
 import { IconCard, IconCheckCircle, IconEdit, IconPlus, IconTrash } from '../../icons';
+import { unassignedImpact } from '../../../state/impact';
+import { ImpactPreview } from '../../components/ImpactPreview';
 import { moveInOrder, ordinal, PlanHeader, ReorderList, useOpenOnRoute } from './common';
 
 const STRATEGIES: Array<{ value: DebtStrategy; label: string }> = [
@@ -284,6 +286,20 @@ function LoanEditor({ debt, focusBalance, onClose }: { debt?: Debt; focusBalance
     dueDay: clampInt(dueDay, 1, 31), interestStartDate: daily ? from : '', autoPay,
   } as Debt, today) : null;
 
+  // Live: what the loan's payment does to Unassigned (when the payment or due day differs from what's saved).
+  const payImpact = useMemo(() => {
+    if (!Number.isFinite(minPay) || minPay < 0) return null;
+    const pay = round2(minPay), ext = round2(Number.isFinite(extra) ? extra : 0), due = clampInt(dueDay, 1, 31);
+    if (debt && Math.abs(debt.minPayment - pay) < 0.005 && Math.abs(debt.extraPayment - ext) < 0.005 && debt.dueDay === due) return null;
+    if (!debt && !(pay > 0)) return null;
+    const draftDebt: Debt = debt
+      ? { ...debt, minPayment: pay, extraPayment: ext, dueDay: due }
+      : { id: 'draft-loan', name: name.trim() || 'New loan', balance: Number.isFinite(balance) && balance > 0 ? round2(balance) : pay * 120, originalBalance: Number.isFinite(balance) && balance > 0 ? round2(balance) : pay * 120,
+        apr: Number.isFinite(apr) ? round2(apr) : 0, minPayment: pay, extraPayment: ext, dueDay: due, priority: data.debts.length + 1, interestStartDate: '', payments: [], autoPay, autoPaidThrough: today, balanceAsOf: today } as Debt;
+    const after = { ...data, debts: debt ? data.debts.map((x) => (x.id === debt.id ? draftDebt : x)) : [...data.debts, draftDebt] };
+    return unassignedImpact(data, after, today);
+  }, [data, today, debt, minPay, extra, dueDay, balance, apr, name, autoPay]);
+
   const save = () => {
     const fields = {
       name: name.trim(), apr: round2(apr), minPayment: round2(minPay), extraPayment: round2(Number.isFinite(extra) ? extra : 0),
@@ -334,6 +350,7 @@ function LoanEditor({ debt, focusBalance, onClose }: { debt?: Debt; focusBalance
         <div className="grow"><div className="t">Apply payments automatically</div><div className="sub">Lowers the balance on each due date.</div></div>
         <Switch checked={autoPay} label="Apply payments automatically" onChange={setAuto} />
       </div>
+      <ImpactPreview impact={payImpact} />
       {preview && <Note tone={preview.payoffMk === null ? 'warn' : 'info'}>{preview.payoffMk === null ? "This payment doesn't cover the interest, so it would never be paid off." : `${payoffText(preview)} · ${fmtMoney(Number.isFinite(preview.interestLeft) ? preview.interestLeft : 0)} interest left to pay.`}</Note>}
     </Sheet>
   );

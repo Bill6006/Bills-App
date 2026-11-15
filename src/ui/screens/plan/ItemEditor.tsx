@@ -10,6 +10,8 @@ import { Sheet } from '../../components/Sheet';
 import { Note } from '../../components/bits';
 import { DateInput, Field, MoneyInput, NumberInput, TextInput } from '../../components/controls';
 import { IconArrowDown, IconArrowUp, IconTrash } from '../../icons';
+import { unassignedImpact, withItem } from '../../../state/impact';
+import { ImpactPreview } from '../../components/ImpactPreview';
 
 const TYPES: Array<{ value: RuleType; label: string }> = [
   { value: 'monthly_dom', label: 'Monthly' },
@@ -98,6 +100,12 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const [rule, setRule] = useState<Rule>(item?.rule ?? initial?.rule ?? defaultRule);
   const draft: RecurringItem = { id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule, ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}) };
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
+  const impact = useMemo(() => {
+    if (!Number.isFinite(amount) || amount < 0) return null;
+    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule)) return null;
+    return unassignedImpact(data, withItem(data, kind, draft), today, { skipBudgetId: kind === 'budget' ? draft.id : undefined });
+  }, [data, today, amount, rule, kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const valid = name.trim().length > 0 && Number.isFinite(amount) && amount >= 0 && (rule.type === 'perpay' || rule.type === 'monthly_dom' || rule.type === 'weekly_dow' || isValidIso(rule.anchor || ''));
   return (
     <Sheet title={item ? c.edit : c.new} onClose={onClose}
@@ -115,6 +123,7 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
         {next.length > 0 && <><br />Next: {next.map((ms) => fmtDow(ms)).join(' · ')}</>}
         {next.length === 0 && Number.isFinite(amount) && <><br />No upcoming dates.</>}
       </Note>
+      <ImpactPreview impact={impact} />
       {item && onMove && (
         <div className="btn-row">
           <button type="button" className="btn ghost sm" onClick={() => onMove(item, -1)}><IconArrowUp />Move up</button>

@@ -15,6 +15,8 @@ import { Field, MoneyInput, MonthInput, Segmented, TextInput } from '../../compo
 import { IconPlus, IconTrash, IconTrend } from '../../icons';
 import { nextOccurrences, RulePicker } from './ItemEditor';
 import { PlanHeader, useOpenOnRoute } from './common';
+import { unassignedImpact } from '../../../state/impact';
+import { ImpactPreview } from '../../components/ImpactPreview';
 
 interface MonthPoint { mk: MonthKey; start: number; end: number; added: number; withdrawn: number; items: Array<{ name: string; amount: number }> }
 
@@ -45,6 +47,10 @@ export function SavingsPage({ sub }: { sub?: string }) {
   const engine = useEngine();
   const today = useStore((st) => st.today);
   const s = data.settings;
+  // The monthly amount when you opened the page; changes are compared to it live as you type.
+  const [startGoal] = useState(() => data.settings.savings.monthlyGoal);
+  const goalImpact = useMemo(() => (Math.abs(s.savings.monthlyGoal - startGoal) < 0.005 ? null
+    : unassignedImpact({ ...data, settings: { ...s, savings: { ...s.savings, monthlyGoal: startGoal } } }, data, today, { skipSavings: true })), [data, today, startGoal]); // eslint-disable-line react-hooks/exhaustive-deps
   const mk = today.slice(0, 7);
   const horizon = clampInt(s.savings.timelineMonths || 12, 3, 36);
   const points = useMemo(() => monthPoints(engine, mk, horizon), [engine, mk, horizon]);
@@ -116,6 +122,12 @@ export function SavingsPage({ sub }: { sub?: string }) {
             {(id) => <MoneyInput id={id} value={s.savings.monthlyGoal} onChange={(v) => Number.isFinite(v) && update((d) => { d.settings.savings.monthlyGoal = Math.max(0, round2(v)); })} />}
           </Field>
         </div>
+        {goalImpact && (
+          <>
+            <ImpactPreview impact={goalImpact} title={`Unassigned if you save ${fmtMoney(s.savings.monthlyGoal)} instead of ${fmtMoney(startGoal)}`} />
+            <button type="button" className="btn ghost sm" onClick={() => update((d) => { d.settings.savings.monthlyGoal = startGoal; })}>Put back {fmtMoney(startGoal)}</button>
+          </>
+        )}
         <div className="fields">
           <Field label="Starting month" hint="Your savings balance below is from the 1st of this month">
             {(id) => <MonthInput id={id} value={s.trueSavingsMonth} onChange={(v) => update((d) => { d.settings.trueSavingsMonth = v; })} />}

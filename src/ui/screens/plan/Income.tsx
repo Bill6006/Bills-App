@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { addMonthsKey, fmtDow, fmtShort, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
 import { clampInt, clampPct, fmtMoney, round2 } from '../../../engine/money';
 import { getPaydaysForMonth, describeRule } from '../../../engine/schedule';
@@ -12,6 +12,8 @@ import { DateInput, Field, MoneyInput, NumberInput, Select, Switch } from '../..
 import { IconClose, IconDollar, IconPlus } from '../../icons';
 import { nextOccurrences, openItemEditor } from './ItemEditor';
 import { PlanHeader, useOpenOnRoute } from './common';
+import { unassignedImpact } from '../../../state/impact';
+import { ImpactPreview } from '../../components/ImpactPreview';
 
 const FREQS: Array<{ value: PayFrequency; label: string }> = [
   { value: 'semimonthly', label: 'Twice a month' },
@@ -141,6 +143,14 @@ export function IncomePage({ sub }: { sub?: string }) {
   const upcoming = nextCombinedPaydays(s, today, 5);
 
   const setPay = (p: PaySchedule) => update((d) => { d.settings.pay = p; });
+  // Take-home pay when you opened the page; a change shows its effect on Unassigned as you type.
+  const [startCaps] = useState(() => ({ p1: data.settings.pay.paycheckCap, p2: data.settings.pay2?.paycheckCap ?? null }));
+  const payImpact = useMemo(() => {
+    const p2 = s.pay2?.paycheckCap ?? null;
+    if (Math.abs(s.pay.paycheckCap - startCaps.p1) < 0.005 && (p2 == null || startCaps.p2 == null || Math.abs(p2 - startCaps.p2) < 0.005)) return null;
+    const before = { ...data, settings: { ...s, pay: { ...s.pay, paycheckCap: startCaps.p1 }, pay2: s.pay2 && startCaps.p2 != null ? { ...s.pay2, paycheckCap: startCaps.p2 } : s.pay2 } };
+    return unassignedImpact(before, data, today);
+  }, [data, today, startCaps]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPay2 = (p: PaySchedule | null) => update((d) => { d.settings.pay2 = p; }, p ? {} : { undo: 'Second paycheck removed' });
 
   const saveExtra = (item: RecurringItem) => update((d) => {
@@ -170,6 +180,7 @@ export function IncomePage({ sub }: { sub?: string }) {
         <span className="lbl">Your paycheck</span>
         <PayEditor pay={s.pay} onChange={setPay} today={today} label={s.pay2 ? 'Paycheck 1' : 'Paycheck'} />
         {!(s.pay.paycheckCap > 0) && <Note tone="info">Enter your take-home pay so the app can plan each payday's transfers.</Note>}
+        <ImpactPreview impact={payImpact} title="Unassigned with the new take-home pay" />
       </section>
 
       <section className="card">
