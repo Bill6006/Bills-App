@@ -3,7 +3,7 @@ import { addMonthsKey, fmtDow, isValidIso, parseISOToMs, toDateObj, type IsoDate
 import { fmtMoney, round2 } from '../../../engine/money';
 import { newId } from '../../../engine/loans';
 import { describeRule, occurrencesForMonth } from '../../../engine/schedule';
-import type { PayMethod, RecurringItem, Rule, RuleType, Settings } from '../../../engine/types';
+import { isNamed, payAccountOf, payAccountShort, type PayMethod, type RecurringItem, type Rule, type RuleType, type Settings } from '../../../engine/types';
 import { openSheet } from '../../../state/sheets';
 import { useActive, useStore } from '../../../state/store';
 import { Sheet } from '../../components/Sheet';
@@ -100,10 +100,14 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const [rule, setRule] = useState<Rule>(item?.rule ?? initial?.rule ?? defaultRule);
   // Bills only, and left unset until you pick one.
   const [payMethod, setPayMethod] = useState<PayMethod | undefined>(item?.payMethod);
+  // Optional, and tapping the selected account again clears it. An account removed in Settings counts as none.
+  const accounts = data.prefs.payAccounts.filter(isNamed);
+  const [payAccount, setPayAccount] = useState<string | undefined>(item ? payAccountOf(item, accounts)?.id : undefined);
   const draft: RecurringItem = {
     id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
     ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
     ...(kind === 'bill' && payMethod ? { payMethod } : {}),
+    ...(kind === 'bill' && payAccount ? { payAccount } : {}),
   };
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
@@ -132,6 +136,20 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
               </button>
             ))}
           </div>
+        </div>
+      )}
+      {kind === 'bill' && (
+        <div className="field"><span className="lbl">Payment account</span>
+          {accounts.length > 0 ? (
+            <div className="chips" role="group" aria-label="Payment account">
+              {accounts.map((a) => (
+                <button key={a.id} type="button" aria-pressed={payAccount === a.id} className={`cp with-icon ${payAccount === a.id ? 'on' : ''}`} onClick={() => setPayAccount(payAccount === a.id ? undefined : a.id)}>
+                  <span className="acct-tag" aria-hidden="true">{payAccountShort(a)}</span>{a.name || payAccountShort(a)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <p className="sub">{accounts.length > 0 ? 'Optional. Tap the selected one again to clear it. Change the list in Settings.' : 'Add payment accounts in Settings to label bills with them.'}</p>
         </div>
       )}
       <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} /></div>

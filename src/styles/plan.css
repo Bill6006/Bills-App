@@ -135,3 +135,14 @@ details.disclosure:not(.card) > summary { padding: 6px 0; }
 .choice:hover { border-color: color-mix(in oklab, var(--brass) 45%, var(--line-2)); }
 .choice:focus-visible { outline: 2px solid color-mix(in oklab, var(--brass) 60%, transparent); outline-offset: 2px; }
 .choice .strong { font-size: 15px; }
+
+/* Settings › Payment accounts: name, short form and a remove (or add) button on each line. */
+.acct-list { display: flex; flex-direction: column; gap: 8px; }
+.acct-row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 44px; gap: 8px; align-items: center; }
+.acct-row .input.acct-short { text-align: center; font-weight: 750; letter-spacing: 0.04em; }
+.acct-head { margin-bottom: -4px; }
+.acct-head .sub:nth-child(2) { text-align: center; }
+.acct-add { padding-top: 4px; }
+.acct-row .icon-btn:disabled { opacity: .4; }
+/* The short form inside the bill editor's account chips. */
+.cp .acct-tag { font-size: 12px; }

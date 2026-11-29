@@ -12,7 +12,7 @@ import {
   type AppData, type BillsSort, type Debt, type DebtPayment, type DebtStrategy, type PaySchedule, type RecurringItem,
   type Rule, type RuleType, type SavingsEvent, type SpendEntry, type SpendTransfer, type ThemePref, type TransferSplit,
 } from '../engine/types';
-import { DEFAULT_PREFS, makeDefaultData } from './defaults';
+import { DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -346,6 +346,7 @@ export function importV117(raw: unknown, today: IsoDate, opts: { fileName?: stri
     ...DEFAULT_PREFS,
     paydayChecks: {},
     graphHiddenIds: [],
+    payAccounts: defaultPayAccounts(),
     theme: themePref,
     billsSort: (['custom', 'alpha', 'date', 'amountAsc', 'amountDesc'] as BillsSort[]).includes(sort) ? sort : 'custom',
     debtStrategy: (['avalanche', 'snowball', 'custom'] as DebtStrategy[]).includes(strategy) ? strategy : 'avalanche',

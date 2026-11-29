@@ -39,6 +39,10 @@ While you edit a bill, a spending budget, extra income, a loan's payment, your m
 
 Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. On Home, **Coming up** shows the gold **M** on Manual bills only, so the ones you pay yourself stand out. It's a label only: totals, the Bills transfer and due dates don't change.
 
+### Payment account
+
+Below Payment method, a bill can also be labeled with the account it's paid from: **Credit Card (CC)**, **Bills Account (BA)** or **Regma Checking (RC)** to start. It's optional, and tapping the selected account again clears it. The short form shows in muted text before the A or M, like **CC · A** (just **CC** or just **A** when only one is set). In Coming up, a Manual bill shows its account beside the M, like **RC · M**. Rename accounts, change their short forms (up to 4 characters), add or remove them in **Settings › Payment accounts**; removing one clears it from the bills that used it. Like the payment method, it's a label only, saved with your data, backups and cloud sync, and bill names are never changed.
+
 ## Paid early or late
 
 When a paycheck comes on a different day just once, tap **Paid early? Start the new pay period today** on Spending (shown the last couple of days of a pay period), **Paid on a different day?** on Home's payday card, or the payday on the Timeline, and pick the day the money came. That paycheck then counts on that day everywhere: its pay period (so a purchase that day lands in the new period), per-paycheck budgets, and the Bills and Savings moves. The usual schedule doesn't change, and it can be moved back any time (Plan › Income lists these one-time changes).

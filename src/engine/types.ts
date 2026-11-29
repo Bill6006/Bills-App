@@ -24,7 +24,22 @@ export interface RecurringItem {
   _extraMonth?: MonthKey;
   /** Bills only: how the bill gets paid. Left out until you pick one. A label only; the plan never reads it. */
   payMethod?: PayMethod;
+  /** Bills only: the id of the payment account (Prefs.payAccounts) it's paid from. Optional; a label only. */
+  payAccount?: string;
 }
+
+/** Where a bill is paid from, set up in Settings. Shown as its short form (e.g. "CC") on bills; the plan never reads it. */
+export interface PayAccount { id: string; name: string; short: string }
+/** Longest short form a payment account can have ("CC", "BA", "RC"). */
+export const PAY_ACCOUNT_SHORT_MAX = 4;
+/** The account a bill is labeled with, if it still exists. */
+export const payAccountOf = (bill: RecurringItem, accounts: PayAccount[]): PayAccount | undefined =>
+  bill.payAccount ? accounts.find((a) => a.id === bill.payAccount && isNamed(a)) : undefined;
+/** An account with a name or a short form (one cleared while editing in Settings isn't shown anywhere). */
+export const isNamed = (a: PayAccount): boolean => !!(a.name.trim() || a.short.trim());
+/** What a bill shows for an account: its short form, else the name's initials. */
+export const payAccountShort = (a: PayAccount): string =>
+  a.short.trim() || a.name.trim().split(/\s+/).map((w) => w[0] || '').join('').slice(0, PAY_ACCOUNT_SHORT_MAX).toUpperCase();
 
 export type PayMethod = 'autopay' | 'manual';
 export const isPayMethod = (v: unknown): v is PayMethod => v === 'autopay' || v === 'manual';
@@ -240,6 +255,8 @@ export interface Prefs {
   /** Payday checklist ticks keyed by payday date. */
   paydayChecks: Record<IsoDate, { bills?: boolean; savings?: boolean }>;
   lastSpendCategory: string;
+  /** Payment accounts a bill can be labeled with (Settings › Payment accounts). */
+  payAccounts: PayAccount[];
 }
 
 export interface AppData {

@@ -1,11 +1,24 @@
 /** Fills in anything missing from saved or backed-up data so older saves keep working as the app grows. */
 import { isMonthKey, type IsoDate } from '../engine/dates';
-import { isPayMethod, type AppData, type DebtPayment } from '../engine/types';
-import { DEFAULT_PAY, DEFAULT_PREFS, makeDefaultData } from './defaults';
+import { isPayMethod, PAY_ACCOUNT_SHORT_MAX, type AppData, type DebtPayment, type PayAccount } from '../engine/types';
+import { DEFAULT_PAY, DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+
+/** Saved payment accounts, cleaned up. Data from before they existed gets the defaults; a list you emptied stays empty. */
+function cleanPayAccounts(v: unknown): PayAccount[] {
+  if (!Array.isArray(v)) return defaultPayAccounts();
+  const seen = new Set<string>();
+  const out: PayAccount[] = [];
+  for (const a of v) {
+    if (!isObj(a) || typeof a.id !== 'string' || !a.id || seen.has(a.id)) continue;
+    seen.add(a.id);
+    out.push({ id: a.id, name: typeof a.name === 'string' ? a.name : '', short: typeof a.short === 'string' ? a.short.slice(0, PAY_ACCOUNT_SHORT_MAX) : '' });
+  }
+  return out;
+}
 
 export function upgradeData(raw: unknown, today: IsoDate): AppData {
   const base = makeDefaultData(today);
@@ -27,6 +40,7 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
   const prefs = { ...DEFAULT_PREFS, ...(isObj(r.prefs) ? r.prefs : {}) } as AppData['prefs'];
   prefs.paydayChecks = isObj(prefs.paydayChecks) ? prefs.paydayChecks : {};
   prefs.graphHiddenIds = arr<string>(prefs.graphHiddenIds);
+  prefs.payAccounts = cleanPayAccounts(isObj(r.prefs) ? (r.prefs as Obj).payAccounts : undefined);
   const debts = arr<AppData['debts'][number]>(r.debts).map((d) => ({
     ...d,
     payments: arr<DebtPayment>(d.payments),
@@ -34,11 +48,15 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     autoPaidThrough: typeof d.autoPaidThrough === 'string' && d.autoPaidThrough ? d.autoPaidThrough : today,
     interestStartDate: d.interestStartDate || '',
   }));
-  // A bill's payment method stays only if it's one the app knows.
+  // A bill's payment method stays only if it's one the app knows; its payment account only if it's an id.
   const bills = arr<AppData['bills'][number]>(r.bills).map((b) => {
-    if (!isObj(b) || !('payMethod' in b) || isPayMethod(b.payMethod)) return b;
+    if (!isObj(b)) return b;
+    const badMethod = 'payMethod' in b && !isPayMethod(b.payMethod);
+    const badAccount = 'payAccount' in b && !(typeof b.payAccount === 'string' && b.payAccount);
+    if (!badMethod && !badAccount) return b;
     const rest = { ...b };
-    delete rest.payMethod;
+    if (badMethod) delete rest.payMethod;
+    if (badAccount) delete rest.payAccount;
     return rest;
   });
   const extras = arr<AppData['extras'][number]>(r.extras);

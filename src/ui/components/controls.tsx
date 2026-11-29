@@ -53,8 +53,8 @@ export function MoneyInput({ id, value, onChange, placeholder = '0.00', autoFocu
   );
 }
 
-export function TextInput({ id, value, onChange, placeholder, autoFocus, maxLength = 80 }: { id?: string; value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; maxLength?: number }) {
-  return <input id={id} className="input" value={value} placeholder={placeholder} maxLength={maxLength} data-autofocus={autoFocus ? '' : undefined} onChange={(e) => onChange(e.target.value)} />;
+export function TextInput({ id, value, onChange, placeholder, autoFocus, maxLength = 80, ariaLabel, className = '' }: { id?: string; value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; maxLength?: number; ariaLabel?: string; className?: string }) {
+  return <input id={id} className={`input ${className}`.trim()} value={value} placeholder={placeholder} maxLength={maxLength} aria-label={ariaLabel} data-autofocus={autoFocus ? '' : undefined} onChange={(e) => onChange(e.target.value)} />;
 }
 
 export function NumberInput({ id, value, onChange, min, max }: { id?: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {

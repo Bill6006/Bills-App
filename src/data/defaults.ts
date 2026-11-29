@@ -1,5 +1,5 @@
 import type { IsoDate } from '../engine/dates';
-import type { AppData, PaySchedule, Prefs } from '../engine/types';
+import type { AppData, PayAccount, PaySchedule, Prefs } from '../engine/types';
 
 export const DEFAULT_PAY = (today: IsoDate): PaySchedule => ({
   frequency: 'semimonthly',
@@ -10,6 +10,13 @@ export const DEFAULT_PAY = (today: IsoDate): PaySchedule => ({
   monthlyDom: 15,
   customDates: [],
 });
+
+/** The payment accounts a new setup starts with; rename, add or remove them in Settings. */
+export const defaultPayAccounts = (): PayAccount[] => [
+  { id: 'cc', name: 'Credit Card', short: 'CC' },
+  { id: 'ba', name: 'Bills Account', short: 'BA' },
+  { id: 'rc', name: 'Regma Checking', short: 'RC' },
+];
 
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
@@ -24,6 +31,7 @@ export const DEFAULT_PREFS: Prefs = {
   graphHiddenIds: [],
   paydayChecks: {},
   lastSpendCategory: '',
+  payAccounts: defaultPayAccounts(),
 };
 
 export function makeDefaultData(today: IsoDate, nowIso: string = new Date().toISOString()): AppData {
@@ -51,7 +59,7 @@ export function makeDefaultData(today: IsoDate, nowIso: string = new Date().toIS
     events: [],
     bank: { txns: [], rules: [], profiles: [] },
     order: { bills: [], extras: [] },
-    prefs: { ...DEFAULT_PREFS, paydayChecks: {}, graphHiddenIds: [] },
+    prefs: { ...DEFAULT_PREFS, paydayChecks: {}, graphHiddenIds: [], payAccounts: defaultPayAccounts() },
     meta: { createdAt: nowIso, updatedAt: nowIso },
   };
 }

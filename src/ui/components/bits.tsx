@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { fmtMoney, fmtSigned, moneyParts } from '../../engine/money';
 import { toDateObj } from '../../engine/dates';
-import type { PayMethod } from '../../engine/types';
+import { payAccountShort, type PayAccount, type PayMethod } from '../../engine/types';
 import { IconAlert, IconCheckCircle, IconInfo } from '../icons';
 
 /** Display money: engraved-style digits with the $ and cents set small in the UI face. */
@@ -32,6 +32,21 @@ export const PAY_METHODS: Array<{ value: PayMethod; label: string; letter: strin
 export function PayTag({ method }: { method: PayMethod }) {
   const m = PAY_METHODS.find((x) => x.value === method)!;
   return <span className={`pay-tag ${method}`} title={m.label}><span aria-hidden="true">{m.letter}</span><span className="sr-only">{m.label}</span></span>;
+}
+
+/**
+ * A bill's labels under its amount: the payment account's short form in muted text, then the A or M, e.g. "CC · A".
+ * With only one of them there's no separator; with neither it renders nothing.
+ */
+export function BillTags({ account, method }: { account?: PayAccount; method?: PayMethod }) {
+  if (!account && !method) return null;
+  return (
+    <span className="bill-tags">
+      {account && <span className="acct-tag" title={account.name}><span aria-hidden="true">{payAccountShort(account)}</span><span className="sr-only">{account.name || payAccountShort(account)}</span></span>}
+      {account && method && <span className="tag-sep" aria-hidden="true">·</span>}
+      {method && <PayTag method={method} />}
+    </span>
+  );
 }
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

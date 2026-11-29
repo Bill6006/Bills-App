@@ -3,12 +3,12 @@ import { fmtShort } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { loanOutlook } from '../../../engine/loans';
 import { describeRule } from '../../../engine/schedule';
-import type { AppData, BillsSort, RecurringItem } from '../../../engine/types';
+import { payAccountOf, type AppData, type BillsSort, type PayAccount, type RecurringItem } from '../../../engine/types';
 import { navigate } from '../../../app/router';
 import { currentPeriod } from '../../../state/models';
 import { update, useActive } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
-import { Amount, Chip, Note, PayTag } from '../../components/bits';
+import { Amount, BillTags, Chip, Note } from '../../components/bits';
 import { Select } from '../../components/controls';
 import { IconChevronRight, IconEnvelope, IconPlus, IconReceipt } from '../../icons';
 import { nextOccurrences, openItemEditor } from './ItemEditor';
@@ -52,8 +52,9 @@ function upsert(list: RecurringItem[], item: RecurringItem): RecurringItem[] {
   return list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 }
 
-function ItemRow({ item, next, handle, onOpen, count, today }: { item: RecurringItem; next?: number; handle: React.ReactNode; onOpen: () => void; count?: number; today: string }) {
+function ItemRow({ item, next, handle, onOpen, count, today, accounts = [] }: { item: RecurringItem; next?: number; handle: React.ReactNode; onOpen: () => void; count?: number; today: string; accounts?: PayAccount[] }) {
   const times = count != null && count > 1;
+  const account = payAccountOf(item, accounts);
   return (
     <div className={`row ${handle ? 'with-handle' : 'no-lead'}`}>
       {handle}
@@ -64,10 +65,10 @@ function ItemRow({ item, next, handle, onOpen, count, today }: { item: Recurring
         </span>
         <span className="trail">
           <Amount value={item.amount} />
-          {(times || item.payMethod) && (
+          {(times || item.payMethod || account) && (
             <span className="sub trail-meta">
               {times && <span>×{count} this month</span>}
-              {item.payMethod && <PayTag method={item.payMethod} />}
+              <BillTags account={account} method={item.payMethod} />
             </span>
           )}
         </span>
@@ -155,7 +156,7 @@ export function BillsPage({ sub }: { sub?: string }) {
             </label>
           </div>
           <ReorderList items={list} idOf={(b) => b.id} enabled={mode === 'custom'} label="Bills" onMove={move}
-            row={(b, handle) => <ItemRow item={b} next={nextOf(b)} handle={handle} count={counts.get(b.id)} today={today} onOpen={() => open(b)} />} />
+            row={(b, handle) => <ItemRow item={b} next={nextOf(b)} handle={handle} count={counts.get(b.id)} today={today} accounts={data.prefs.payAccounts} onOpen={() => open(b)} />} />
           {mode === 'custom' && list.length > 1 && <p className="sub pad">Drag the dots to reorder.</p>}
         </section>
       )}

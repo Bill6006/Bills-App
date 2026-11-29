@@ -24,6 +24,7 @@ import { SavingsPage } from './Savings';
 import { PlanHeader } from './common';
 import { BankPage } from './BankPage';
 import { SyncPage } from './SyncPage';
+import { PayAccountsCard } from './PayAccounts';
 import { syncAvailable } from '../../../sync/config';
 import { syncedAgo, turnOff, useSync, type SyncView } from '../../../sync/sync';
 import { IconRefresh } from '../../icons';
@@ -252,6 +253,7 @@ function SettingsPage() {
         <Segmented<ThemePref> label="Theme" value={data.prefs.theme} onChange={(v) => update((d) => { d.prefs.theme = v; }, { real: true })}
           options={[{ value: 'system', label: 'Match phone' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} />
       </section>
+      <PayAccountsCard />
       <section className="card">
         <span className="lbl">Today's date comes from</span>
         <Segmented label="Time zone" value={data.prefs.timeZone === 'device' ? 'device' : 'et'} onChange={(v) => setTimeZone(v === 'device' ? 'device' : 'America/New_York')}
