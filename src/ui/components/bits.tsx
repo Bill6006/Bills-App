@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { fmtMoney, fmtSigned, moneyParts } from '../../engine/money';
 import { toDateObj } from '../../engine/dates';
+import type { PayMethod } from '../../engine/types';
 import { IconAlert, IconCheckCircle, IconInfo } from '../icons';
 
 /** Display money: engraved-style digits with the $ and cents set small in the UI face. */
@@ -20,6 +21,17 @@ export function Money({ value, size = 'md', cents = true, className = '', signed
 export function Amount({ value, signed = false, tone, className = '' }: { value: number; signed?: boolean; tone?: 'pos' | 'bad' | 'warn' | 'auto'; className?: string }) {
   const t = tone === 'auto' ? (value > 0 ? 'pos' : '') : tone || '';
   return <span className={`amt ${t} ${className}`}>{signed ? fmtSigned(value) : fmtMoney(value)}</span>;
+}
+
+export const PAY_METHODS: Array<{ value: PayMethod; label: string; letter: string }> = [
+  { value: 'autopay', label: 'Autopay', letter: 'A' },
+  { value: 'manual', label: 'Manual', letter: 'M' },
+];
+
+/** A bill's payment method as a small colored letter: green A (Autopay) or gold M (Manual). Screen readers hear the word. */
+export function PayTag({ method }: { method: PayMethod }) {
+  const m = PAY_METHODS.find((x) => x.value === method)!;
+  return <span className={`pay-tag ${method}`} title={m.label}><span aria-hidden="true">{m.letter}</span><span className="sr-only">{m.label}</span></span>;
 }
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

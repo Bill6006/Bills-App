@@ -1,6 +1,6 @@
 /** Fills in anything missing from saved or backed-up data so older saves keep working as the app grows. */
 import { isMonthKey, type IsoDate } from '../engine/dates';
-import type { AppData, DebtPayment } from '../engine/types';
+import { isPayMethod, type AppData, type DebtPayment } from '../engine/types';
 import { DEFAULT_PAY, DEFAULT_PREFS, makeDefaultData } from './defaults';
 
 type Obj = Record<string, unknown>;
@@ -34,7 +34,13 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     autoPaidThrough: typeof d.autoPaidThrough === 'string' && d.autoPaidThrough ? d.autoPaidThrough : today,
     interestStartDate: d.interestStartDate || '',
   }));
-  const bills = arr<AppData['bills'][number]>(r.bills);
+  // A bill's payment method stays only if it's one the app knows.
+  const bills = arr<AppData['bills'][number]>(r.bills).map((b) => {
+    if (!isObj(b) || !('payMethod' in b) || isPayMethod(b.payMethod)) return b;
+    const rest = { ...b };
+    delete rest.payMethod;
+    return rest;
+  });
   const extras = arr<AppData['extras'][number]>(r.extras);
   const order = isObj(r.order) ? (r.order as AppData['order']) : { bills: [], extras: [] };
   const fixOrder = (saved: unknown, ids: string[]) => {

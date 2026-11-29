@@ -3,11 +3,11 @@ import { addMonthsKey, fmtDow, isValidIso, parseISOToMs, toDateObj, type IsoDate
 import { fmtMoney, round2 } from '../../../engine/money';
 import { newId } from '../../../engine/loans';
 import { describeRule, occurrencesForMonth } from '../../../engine/schedule';
-import type { RecurringItem, Rule, RuleType, Settings } from '../../../engine/types';
+import type { PayMethod, RecurringItem, Rule, RuleType, Settings } from '../../../engine/types';
 import { openSheet } from '../../../state/sheets';
 import { useActive, useStore } from '../../../state/store';
 import { Sheet } from '../../components/Sheet';
-import { Note } from '../../components/bits';
+import { Note, PAY_METHODS } from '../../components/bits';
 import { DateInput, Field, MoneyInput, NumberInput, TextInput } from '../../components/controls';
 import { IconArrowDown, IconArrowUp, IconTrash } from '../../icons';
 import { unassignedImpact, withItem } from '../../../state/impact';
@@ -98,7 +98,13 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const [amount, setAmount] = useState<number>(item ? item.amount : initial?.amount ?? NaN);
   const defaultRule: Rule = kind === 'budget' ? { type: 'perpay' } : kind === 'income' ? { type: 'one_time', anchor: today } : { type: 'monthly_dom', dom: Number(today.slice(8, 10)) };
   const [rule, setRule] = useState<Rule>(item?.rule ?? initial?.rule ?? defaultRule);
-  const draft: RecurringItem = { id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule, ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}) };
+  // Bills only, and left unset until you pick one.
+  const [payMethod, setPayMethod] = useState<PayMethod | undefined>(item?.payMethod);
+  const draft: RecurringItem = {
+    id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
+    ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
+    ...(kind === 'bill' && payMethod ? { payMethod } : {}),
+  };
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
   const impact = useMemo(() => {
@@ -117,6 +123,17 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
         <Field label={c.name}>{(id) => <TextInput id={id} value={name} onChange={setName} placeholder={c.placeholder} autoFocus={!item} />}</Field>
         <Field label="Amount">{(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} />}</Field>
       </div>
+      {kind === 'bill' && (
+        <div className="field"><span className="lbl">Payment method</span>
+          <div className="chips" role="radiogroup" aria-label="Payment method">
+            {PAY_METHODS.map((m) => (
+              <button key={m.value} type="button" role="radio" aria-checked={payMethod === m.value} className={`cp with-icon ${payMethod === m.value ? 'on' : ''}`} onClick={() => setPayMethod(m.value)}>
+                <span className={`pay-tag ${m.value}`} aria-hidden="true">{m.letter}</span>{m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} /></div>
       <Note tone="info">
         {describeRule(rule)}. {c.note}

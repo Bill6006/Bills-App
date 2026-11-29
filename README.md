@@ -35,6 +35,10 @@ Instead of logging each purchase, import your bank's monthly **PDF statement** (
 
 While you edit a bill, a spending budget, extra income, a loan's payment, your monthly savings or your take-home pay, a preview shows what the change does to **Unassigned** (spending money left after budgets) in your current and next three pay periods: before → after and the difference, live as you type. It runs the whole plan with the change, so a bill's due day and the cushion count (a bill due between two paydays can take its full amount from each pay period, not half). If a pay period would go below zero it says how short, how much of that was already short, and what would cover it: saving less a month, or lowering a per-paycheck budget, by exactly how much. Savings and take-home pay save as you type, so they compare with the amount when you opened the page and offer to put it back.
 
+## Autopay or manual
+
+Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. It's a label only: totals, the Bills transfer and due dates don't change.
+
 ## Paid early or late
 
 When a paycheck comes on a different day just once, tap **Paid early? Start the new pay period today** on Spending (shown the last couple of days of a pay period), **Paid on a different day?** on Home's payday card, or the payday on the Timeline, and pick the day the money came. That paycheck then counts on that day everywhere: its pay period (so a purchase that day lands in the new period), per-paycheck budgets, and the Bills and Savings moves. The usual schedule doesn't change, and it can be moved back any time (Plan › Income lists these one-time changes).

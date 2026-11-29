@@ -22,7 +22,12 @@ export interface RecurringItem {
   rule: Rule;
   /** Legacy v117 field: per-pay rules don't apply to months before this one. */
   _extraMonth?: MonthKey;
+  /** Bills only: how the bill gets paid. Left out until you pick one. A label only; the plan never reads it. */
+  payMethod?: PayMethod;
 }
+
+export type PayMethod = 'autopay' | 'manual';
+export const isPayMethod = (v: unknown): v is PayMethod => v === 'autopay' || v === 'manual';
 
 export type PayFrequency = 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | 'custom';
 

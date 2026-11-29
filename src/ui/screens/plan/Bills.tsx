@@ -8,7 +8,7 @@ import { navigate } from '../../../app/router';
 import { currentPeriod } from '../../../state/models';
 import { update, useActive } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
-import { Amount, Chip, Note } from '../../components/bits';
+import { Amount, Chip, Note, PayTag } from '../../components/bits';
 import { Select } from '../../components/controls';
 import { IconChevronRight, IconEnvelope, IconPlus, IconReceipt } from '../../icons';
 import { nextOccurrences, openItemEditor } from './ItemEditor';
@@ -53,6 +53,7 @@ function upsert(list: RecurringItem[], item: RecurringItem): RecurringItem[] {
 }
 
 function ItemRow({ item, next, handle, onOpen, count, today }: { item: RecurringItem; next?: number; handle: React.ReactNode; onOpen: () => void; count?: number; today: string }) {
+  const times = count != null && count > 1;
   return (
     <div className={`row ${handle ? 'with-handle' : 'no-lead'}`}>
       {handle}
@@ -63,7 +64,12 @@ function ItemRow({ item, next, handle, onOpen, count, today }: { item: Recurring
         </span>
         <span className="trail">
           <Amount value={item.amount} />
-          {count != null && count > 1 && <span className="sub">×{count} this month</span>}
+          {(times || item.payMethod) && (
+            <span className="sub trail-meta">
+              {times && <span>×{count} this month</span>}
+              {item.payMethod && <PayTag method={item.payMethod} />}
+            </span>
+          )}
         </span>
       </button>
     </div>
