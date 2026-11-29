@@ -213,10 +213,16 @@ export function monthSummary(engine: PlanEngine, mk: MonthKey): Snapshot {
   };
 }
 
-export interface GraphRow { id: string; startMs: number; endMs: number; budget: number; spent: number; entryCount: number; isCurrentPeriod: boolean; isComplete: boolean }
+export interface GraphRow {
+  id: string; startMs: number; endMs: number; budget: number; spent: number; entryCount: number; isCurrentPeriod: boolean; isComplete: boolean;
+  /** The part of `spent` logged to Unassigned (actual logs, not the Unassigned balance). */
+  unassignedSpent: number;
+}
 export interface GraphMeta {
   rangeMode: 'month' | 'last7' | 'custom'; rows: GraphRow[]; totalSpent: number; completedTotalSpent: number;
   averageSpent: number; maxSpent: number; count: number; completedCount: number; hiddenCount?: number; sourceRows?: GraphRow[];
+  /** Average logged to Unassigned per completed pay period in `rows` (the visible ones), like averageSpent. */
+  averageUnassigned: number;
 }
 
 function graphMeta(rangeMode: GraphMeta['rangeMode'], rows: GraphRow[], extra: Partial<GraphMeta> = {}): GraphMeta {
@@ -224,15 +230,16 @@ function graphMeta(rangeMode: GraphMeta['rangeMode'], rows: GraphRow[], extra: P
   const completed = rows.filter((r) => r.isComplete);
   const completedTotalSpent = round2(completed.reduce((s, r) => s + r.spent, 0));
   const averageSpent = completed.length ? round2(completedTotalSpent / completed.length) : 0;
+  const averageUnassigned = completed.length ? round2(completed.reduce((s, r) => s + r.unassignedSpent, 0) / completed.length) : 0;
   const maxSpent = Math.max(averageSpent, ...rows.map((r) => r.spent), ...rows.map((r) => r.budget), 0);
-  return { ...extra, rangeMode, rows, totalSpent, completedTotalSpent, averageSpent, maxSpent, count: rows.length, completedCount: completed.length };
+  return { ...extra, rangeMode, rows, totalSpent, completedTotalSpent, averageSpent, averageUnassigned, maxSpent, count: rows.length, completedCount: completed.length };
 }
 
 function makeGraphRow(engine: PlanEngine, startMs: number, endMs: number, todayMs: number): GraphRow {
   return {
     id: `${isoDate(startMs)}_${isoDate(endMs)}`, startMs, endMs,
     budget: round2(snapshotForRange(engine, startMs, endMs).totals.budget),
-    spent: 0, entryCount: 0,
+    spent: 0, entryCount: 0, unassignedSpent: 0,
     isCurrentPeriod: todayMs >= startMs && todayMs <= endMs,
     isComplete: endMs < todayMs,
   };
@@ -245,6 +252,7 @@ function fillLogs(engine: PlanEngine, rows: GraphRow[]) {
     const row = rows.find((r) => ms >= r.startMs && ms <= r.endMs);
     if (!row) continue;
     row.spent = round2(row.spent + Number(it.amount || 0));
+    if (isMisc(it.extraId)) row.unassignedSpent = round2(row.unassignedSpent + Number(it.amount || 0));
     row.entryCount += 1;
   }
 }

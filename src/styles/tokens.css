@@ -54,6 +54,8 @@
   --brass-2: #E9CD8E;
   --on-brass: #15120A;
   --bills: #8AAEEF;
+  /* Unassigned spending (Trends chart). */
+  --unassigned: #B293F2;
   --save: #60CC9F;
   --warn: #F0A44B;
   --bad: #F2727C;
@@ -84,6 +86,7 @@
     --brass-2: #7B520A;
     --on-brass: #FFFFFF;
     --bills: #3761B0;
+    --unassigned: #6E4CC4;
     --save: #17865C;
     --warn: #A95E07;
     --bad: #BE3542;
@@ -114,6 +117,7 @@
   --brass-2: #7B520A;
   --on-brass: #FFFFFF;
   --bills: #3761B0;
+  --unassigned: #6E4CC4;
   --save: #17865C;
   --warn: #A95E07;
   --bad: #BE3542;

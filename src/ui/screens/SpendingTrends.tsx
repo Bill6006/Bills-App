@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { fmtRange, fmtShort, type MonthKey } from '../../engine/dates';
 import { fmtMoney, fmtMoneyCompact, round2 } from '../../engine/money';
 import { averageBreakdown, graphData, type GraphMeta, type GraphRow } from '../../engine/spending';
@@ -41,9 +41,17 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
       <section className="card">
         {meta.rows.length ? <BarChart meta={meta} onBar={(r) => openPeriod(engine, r)} /> : <p className="sub">No spending logged for these pay periods yet.</p>}
         <div className="chart-legend sub">
-          <span><i className="dot bg-save" /> Current</span><span><i className="dot bg-bills" /> Under budget</span><span><i className="dot bg-warn" /> 90%+ of budget</span><span><i className="dot" style={{ background: 'var(--bad)' }} /> Over</span>
+          <span><i className="swatch bg-bills" /> Budgeted spending</span>
+          <span><i className="swatch bg-unassigned" /> Unassigned spending</span>
+          <span><LineKey className="avg-key" /> Average spent</span>
+          <span><LineKey className="avg-key misc" /> Average Unassigned</span>
+          <span><LineKey className="budget-key" /> Budget</span>
         </div>
-        {!meta.completedCount && <p className="sub">The average appears after a pay period finishes.</p>}
+        <div className="chart-legend sub">
+          <span>By the total:</span>
+          <span><i className="dot bg-save" /> Current</span><span><i className="dot bg-warn" /> 90%+ of budget</span><span><i className="dot" style={{ background: 'var(--bad)' }} /> Over budget</span>
+        </div>
+        <p className="sub">{meta.completedCount ? 'Averages count the finished pay periods shown here.' : 'The averages appear after a pay period finishes.'}</p>
       </section>
       {p.graphRange === 'custom' && hiddenRows.length > 0 && (
         <section className="card">
@@ -68,49 +76,90 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
   );
 }
 
-function tone(r: GraphRow): string {
+/** The pay period's status, shown as a dot by its total: over, 90%+ of budget, or current (none when under budget). */
+function status(r: GraphRow): '' | 'bad' | 'warn' | 'save' {
   const budget = Math.max(0, r.budget);
-  if (budget > 0 && r.spent > budget) return 'var(--bad)';
-  if (budget > 0 && r.spent >= round2(budget * 0.9)) return 'var(--warn)';
-  if (r.isCurrentPeriod) return 'var(--save)';
-  return 'var(--bills)';
+  if (budget > 0 && r.spent > budget) return 'bad';
+  if (budget > 0 && r.spent >= round2(budget * 0.9)) return 'warn';
+  if (r.isCurrentPeriod) return 'save';
+  return '';
+}
+
+/** A short line sample for the legend: dashed for the averages, solid for the budget marker. */
+function LineKey({ className }: { className: string }) {
+  return <svg className={`line-key ${className}`} width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><line x1="1" x2="17" y1="4" y2="4" /></svg>;
 }
 
 function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => void }) {
   const W = 340, H = 210, top = 24, bottom = 34, left = 6, right = 6;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const n = meta.rows.length;
   const inner = W - left - right;
   const slot = inner / n;
   const bw = Math.min(46, slot * 0.62);
-  const scale = Math.max(1, meta.maxSpent, meta.averageSpent);
+  const rx = Math.min(8, bw / 3);
+  const scale = Math.max(1, meta.maxSpent, meta.averageSpent, meta.averageUnassigned);
   const y = (v: number) => top + (H - top - bottom) * (1 - Math.max(0, Math.min(1, v / scale)));
   const avgY = y(meta.averageSpent);
+  const miscY = y(meta.averageUnassigned);
+  // Average labels sit just above their lines, the total's at the right end and Unassigned's at the left end,
+  // so the two never overlap however close the averages are.
+  const labelY = (lineY: number) => Math.max(10, Math.min(H - bottom - 4, lineY - 5));
   const compact = n >= 5;
   return (
-    <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Spending per pay period">
+    <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Spending per pay period: budgeted and Unassigned">
       <line x1={left} x2={W - right} y1={H - bottom} y2={H - bottom} className="axis" />
       {meta.rows.map((r, i) => {
         const cx = left + slot * i + slot / 2;
         const v = Math.max(0, r.spent);
         const h = Math.max((H - top - bottom) * 0.04, (H - bottom) - y(v));
         const by = H - bottom - h;
-        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of ${fmtMoney(r.budget)} budgeted`;
+        // The bar's height is the total; Unassigned spending is the purple top part, the rest is budgeted (blue).
+        const misc = Math.min(v, Math.max(0, r.unassignedSpent));
+        const mh = v > 0 ? h * (misc / v) : 0;
+        const st = status(r);
+        const clip = `${uid}-bar${i}`;
+        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of ${fmtMoney(r.budget)} budgeted, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over budget' : st === 'warn' ? ', 90% or more of budget' : ''}`;
         return (
           <g key={r.id} className="bar" role="button" tabIndex={0} aria-label={label} onClick={() => onBar(r)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onBar(r); } }}>
             <rect x={cx - slot / 2} y={top - 6} width={slot} height={H - top - bottom + 6} fill="transparent" />
-            <rect x={cx - bw / 2} y={by} width={bw} height={h} rx={Math.min(8, bw / 3)} fill={tone(r)} opacity={r.isComplete || r.isCurrentPeriod ? 1 : 0.55} />
+            <clipPath id={clip}><rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} /></clipPath>
+            <g className="bar-fill" clipPath={`url(#${clip})`} opacity={r.isComplete || r.isCurrentPeriod ? 1 : 0.55}>
+              <rect x={cx - bw / 2} y={by} width={bw} height={h} className={v > 0 ? 'seg-budgeted' : 'seg-empty'} />
+              {mh > 0 && <rect x={cx - bw / 2} y={by} width={bw} height={mh} className="seg-unassigned" />}
+              {mh > 0.5 && h - mh > 0.5 && <line x1={cx - bw / 2} x2={cx + bw / 2} y1={by + mh} y2={by + mh} className="seg-gap" />}
+            </g>
+            <rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} className="bar-shape" />
             {r.budget > 0 && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={y(r.budget)} y2={y(r.budget)} className="budget-tick" />}
-            <text x={cx} y={by - 6} textAnchor="middle" className="val">{compact ? fmtMoneyCompact(r.spent) : fmtMoney(r.spent)}</text>
             <text x={cx} y={H - bottom + 15} textAnchor="middle" className="lab">{fmtShort(r.startMs)}</text>
             {!compact && <text x={cx} y={H - bottom + 27} textAnchor="middle" className="lab faint">to {fmtShort(r.endMs)}</text>}
           </g>
         );
       })}
+      {/* Totals go above the average lines (with a halo) so a line crossing one doesn't cut through it. */}
+      <g aria-hidden="true">
+        {meta.rows.map((r, i) => {
+          const cx = left + slot * i + slot / 2;
+          const h = Math.max((H - top - bottom) * 0.04, (H - bottom) - y(Math.max(0, r.spent)));
+          const st = status(r);
+          return (
+            <text key={r.id} x={cx} y={H - bottom - h - 6} textAnchor="middle" className="val">
+              {st && <tspan className={`st ${st}`}>{'\u25CF'} </tspan>}{compact ? fmtMoneyCompact(r.spent) : fmtMoney(r.spent)}
+            </text>
+          );
+        })}
+      </g>
+      {meta.completedCount > 0 && meta.averageUnassigned > 0 && (
+        <g aria-hidden="true">
+          <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" />
+          <text x={left} y={labelY(miscY)} textAnchor="start" className="avg-lab misc">Unassigned avg {fmtMoneyCompact(meta.averageUnassigned)}</text>
+        </g>
+      )}
       {meta.completedCount > 0 && meta.averageSpent > 0 && (
         <g aria-hidden="true">
           <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" />
-          <text x={W - right} y={avgY - 5} textAnchor="end" className="avg-lab">avg {fmtMoneyCompact(meta.averageSpent)}</text>
+          <text x={W - right} y={labelY(avgY)} textAnchor="end" className="avg-lab">avg {fmtMoneyCompact(meta.averageSpent)}</text>
         </g>
       )}
     </svg>

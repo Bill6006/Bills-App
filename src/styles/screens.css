@@ -154,16 +154,37 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .bar-chart { width: 100%; height: auto; display: block; overflow: visible; }
 .bar-chart .axis { stroke: var(--line-2); stroke-width: 1; }
 .bar-chart .budget-tick { stroke: var(--text); stroke-width: 2; stroke-linecap: round; opacity: .55; }
-.bar-chart .val { font-family: var(--f-ui); font-size: 10.5px; font-weight: 800; fill: var(--text-2); }
+.bar-chart .val { font-family: var(--f-ui); font-size: 10.5px; font-weight: 800; fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .bar-chart .lab { font-family: var(--f-ui); font-size: 9.5px; font-weight: 700; fill: var(--muted); }
 .bar-chart .lab.faint { fill: var(--faint); }
 .bar-chart .avg-line { stroke: var(--brass); stroke-width: 1.5; stroke-dasharray: 5 4; }
-.bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); }
+.bar-chart .avg-line.misc { stroke: var(--unassigned); }
+/* A halo in the card's colour keeps the average labels readable where they cross a bar. */
+.bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.bar-chart .avg-line { pointer-events: none; }
+.bar-chart .avg-lab.misc { fill: var(--unassigned); }
+/* Stacked bars: budgeted spending (blue) with Unassigned spending (purple) on top, split by a hairline. */
+.bar-chart .seg-budgeted { fill: var(--bills); }
+.bar-chart .seg-unassigned { fill: var(--unassigned); }
+.bar-chart .seg-empty { fill: var(--line-2); }
+.bar-chart .seg-gap { stroke: var(--surface); stroke-width: 1.5; }
+.bar-chart .bar-shape { fill: none; stroke: none; }
+/* The pay period's status by its total: current, 90%+ of budget, over. */
+.bar-chart .val .st { font-size: 8px; }
+.bar-chart .val .st.save { fill: var(--save); }
+.bar-chart .val .st.warn { fill: var(--warn); }
+.bar-chart .val .st.bad { fill: var(--bad); }
 .bar-chart .bar { cursor: pointer; outline: none; }
-.bar-chart .bar:focus-visible rect:nth-child(2) { stroke: var(--text); stroke-width: 2; }
-.bar-chart .bar:hover rect:nth-child(2) { filter: brightness(1.08); }
+.bar-chart .bar:focus-visible .bar-shape { stroke: var(--text); stroke-width: 2; }
+.bar-chart .bar:hover .bar-fill { filter: brightness(1.08); }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
+.line-key { flex-shrink: 0; overflow: visible; }
+.line-key line { stroke-width: 2; stroke-linecap: round; }
+.line-key.avg-key line { stroke: var(--brass); stroke-dasharray: 4 3; stroke-linecap: butt; }
+.line-key.avg-key.misc line { stroke: var(--unassigned); }
+.line-key.budget-key line { stroke: var(--text); opacity: .55; }
 
 /* "Paid early?" links on payday cards and the Spending summary */
 .paid-early { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }

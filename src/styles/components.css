@@ -174,6 +174,7 @@ button.row:active { background: var(--surface-2); }
 .splitbar > i { display: block; border-radius: 4px; min-width: 4px; }
 .bg-bills { background: var(--bills); }
 .bg-save { background: var(--save); }
+.bg-unassigned { background: var(--unassigned); }
 .bg-brass { background: var(--brass); }
 .bg-warn { background: var(--warn); }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
