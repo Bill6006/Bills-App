@@ -3,7 +3,8 @@ import { addMonthsKey, fmtDow, fmtMonthLong, fmtRange, fmtShort, monthIndex, par
 import { fmtMoney, round2 } from '../../engine/money';
 import type { PlanEngine } from '../../engine/plan';
 import { occurrencesForRange } from '../../engine/schedule';
-import { snapshotForRange } from '../../engine/spending';
+import { periodSpendingLimit, snapshotForRange } from '../../engine/spending';
+import { spendTotals } from '../../state/spendingModels';
 import { openSheet } from '../../state/sheets';
 import { paydayInfo, rowAt, lowestBetween } from '../../state/models';
 import { Sheet } from '../components/Sheet';
@@ -150,16 +151,20 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
     const snap = snapshotForRange(engine, topic.startMs, topic.endMs);
     const unassigned = snap.items.find((x) => x.id === '__misc__');
     const budgets = round2(snap.totals.budget - (unassigned?.budget || 0));
+    // Left to spend comes from the real spending money; when budgets add up to more, that's said separately.
+    const t = spendTotals(snap, periodSpendingLimit(engine, topic.startMs, topic.endMs, snap.totals.budget));
     title = 'Left to spend';
-    value = snap.totals.remaining;
+    value = t.remaining;
     body = (
       <>
         <div className="formula">
-          <Row label="Your budgets" sub={fmtRange(topic.startMs, topic.endMs)} amount={budgets} />
-          <Row op="+" label="Unassigned" sub="Spending money not in a budget" amount={unassigned?.budget || 0} />
-          <Row op="−" label="Logged spending" sub="Refunds add back" amount={snap.totals.spent} />
-          <Row op="=" label="Left to spend" amount={snap.totals.remaining} result />
+          <Row label="Spending money" sub={`${fmtRange(topic.startMs, topic.endMs)} · after the Bills and Savings moves`} amount={t.limit} />
+          <Row op="−" label="Logged spending" sub="Refunds add back" amount={t.spent} />
+          <Row op="=" label="Left to spend" amount={t.remaining} result />
         </div>
+        {t.overBudgeted > 0
+          ? <Note tone="warn">Your budgets add up to {fmtMoney(budgets)}, {fmtMoney(t.overBudgeted)} more than this spending money, so nothing is left for Unassigned.</Note>
+          : <p className="sub">Your budgets take {fmtMoney(budgets)} of it; the other {fmtMoney(unassigned?.budget || 0)} is Unassigned.</p>}
         <Note tone="info">Only what you log counts as spent. If you don't track purchases, this is simply the spending money for the pay period.</Note>
       </>
     );

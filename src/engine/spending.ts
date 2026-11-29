@@ -223,6 +223,22 @@ export function monthSummary(engine: PlanEngine, mk: MonthKey): Snapshot {
   };
 }
 
+/**
+ * What a pay period can spend: its spending money after the Bills and Savings moves (never below 0), whatever the
+ * budgets add up to. The budgets total only when no payday plan covers the period.
+ */
+export function periodSpendingLimit(engine: PlanEngine, startMs: number, endMs: number, budgetsTotal?: number): number {
+  const money = spendingMoneyForPeriod(engine, startMs, isoDate(endMs).slice(0, 7));
+  if (money != null) return round2(Math.max(0, money));
+  return round2(budgetsTotal ?? snapshotForRange(engine, startMs, endMs).totals.budget);
+}
+
+/** What a month can spend: the pay periods ending in it added up, the same periods monthSummary adds up. */
+export function monthSpendingLimit(engine: PlanEngine, mk: MonthKey): number {
+  if (!candidatePeriodStarts(engine, mk, -1, 1).length) return round2(snapshotForRange(engine, monthStartMs(mk), monthEndMs(mk)).totals.budget);
+  return round2(periodsEndingInMonth(engine, mk).reduce((s, p) => s + periodSpendingLimit(engine, p.startMs, p.endMs), 0));
+}
+
 export interface GraphRow {
   /** budget: what the period's budgets and Unassigned add up to (v117's figure, which is more than the spending money when budgets exceed it). */
   id: string; startMs: number; endMs: number; budget: number; spent: number; entryCount: number; isCurrentPeriod: boolean; isComplete: boolean;
@@ -253,10 +269,9 @@ function graphMeta(rangeMode: GraphMeta['rangeMode'], rows: GraphRow[], extra: P
 
 function makeGraphRow(engine: PlanEngine, startMs: number, endMs: number, todayMs: number): GraphRow {
   const budget = round2(snapshotForRange(engine, startMs, endMs).totals.budget);
-  const money = spendingMoneyForPeriod(engine, startMs, isoDate(endMs).slice(0, 7));
   return {
     id: `${isoDate(startMs)}_${isoDate(endMs)}`, startMs, endMs,
-    budget, limit: money == null ? budget : round2(Math.max(0, money)),
+    budget, limit: periodSpendingLimit(engine, startMs, endMs, budget),
     spent: 0, entryCount: 0, unassignedSpent: 0,
     isCurrentPeriod: todayMs >= startMs && todayMs <= endMs,
     isComplete: endMs < todayMs,

@@ -9,7 +9,7 @@ import type { PlanEngine } from '../../engine/plan';
 import { navigate } from '../../app/router';
 import { update, useActive } from '../../state/store';
 import { useEngine } from '../../state/useEngine';
-import { daysLeftIn, historyGroups, isArchived, meterTone, orderedRows, overBudgeted, rangeEntries, rangeTransfers, scopeRange, type Scope } from '../../state/spendingModels';
+import { daysLeftIn, historyGroups, isArchived, meterTone, orderedRows, rangeEntries, rangeTransfers, scopeRange, type Scope } from '../../state/spendingModels';
 import { Amount, Chip, Meter, Money, Note } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow, openBudgetDetail, openLogSpend, openMoveMoney } from '../sheets/SpendSheets';
@@ -114,28 +114,29 @@ export function Spending({ sub }: { sub?: string }) {
 
 function Budgets({ engine, data, scopeKind, range: r, isCurrent: cur, today: t, onShowHistory, onJump }: { engine: PlanEngine; data: AppData; scopeKind: 'period' | 'month'; range: ReturnType<typeof scopeRange>; isCurrent: boolean; today: IsoDate; onShowHistory: () => void; onJump: (iso: IsoDate) => void }) {
     const rows = orderedRows(data, r.snapshot);
-    const totals = r.snapshot.totals;
-    const pct = totals.budget > 0 ? (Math.max(0, totals.spent) / totals.budget) * 100 : 0;
+    // Overall: measured against the real spending money (budgets keep their own amounts in the list below).
+    const totals = r.totals;
+    const pct = totals.limit > 0 ? (Math.max(0, totals.spent) / totals.limit) * 100 : totals.spent > 0 ? 100 : 0;
     const daysLeft = daysLeftIn(engine, r.endMs);
     const logs = rangeEntries(data, r.startMs, r.endMs);
     const moves = rangeTransfers(data, r.startMs, r.endMs);
     const logDate = cur ? t : isoDate(r.startMs);
-    // Budgets that add up to more than the pay period's spending money: say by how much (nothing is changed).
-    const overBy = scopeKind === 'period' ? overBudgeted(engine, r.startMs, r.endMs, totals.budget) : null;
+    // Budgets that add up to more than the spending money: say by how much (nothing is changed).
+    const overBy = totals.overBudgeted;
     const status = cur ? (scopeKind === 'period' ? `${daysLeft} day${daysLeft === 1 ? '' : 's'} until ${fmtShort(r.endMs + 86400000)}` : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left in the month`)
       : r.endMs < parseISOToMs(t) ? 'Finished' : 'Upcoming';
     return (
       <>
         <button type="button" className="card tap summary" onClick={() => scopeKind === 'period' && openWhy(engine, { kind: 'leftToSpend', startMs: r.startMs, endMs: r.endMs })}>
-          <Ring pct={pct} over={totals.spent > totals.budget} />
+          <Ring pct={pct} over={totals.spent > totals.limit + 0.004} />
           <span className="main-col">
             <span className="lbl">{cur ? 'Left to spend' : 'Left'}</span>
             <Money value={totals.remaining} size="md" />
-            <span className="sub">{fmtMoney(totals.spent)} spent of {fmtMoney(totals.budget)}</span>
+            <span className="sub">{fmtMoney(totals.spent)} spent of {fmtMoney(totals.limit)}</span>
             <span className="sub">{status}</span>
           </span>
         </button>
-        {overBy && <Note tone="warn">Budgets add up to {fmtMoney(overBy.over)} more than this pay period's {fmtMoney(overBy.spendingMoney)} spending money.</Note>}
+        {overBy > 0 && <Note tone="warn">Budgets add up to {fmtMoney(overBy)} more than this {scopeKind === 'period' ? "pay period's" : "month's"} {fmtMoney(totals.limit)} spending money.</Note>}
         {cur && scopeKind === 'period' && daysLeft <= 2 && getPaydaysForMonth(isoDate(r.endMs + 86400000).slice(0, 7), engine.settings).includes(r.endMs + 86400000) && (
           <p className="sub center paid-early-line">Paid early? <button type="button" className="link-btn" onClick={() => movePaydayTo(r.endMs + 86400000, t)}>Start the new pay period today</button></p>
         )}

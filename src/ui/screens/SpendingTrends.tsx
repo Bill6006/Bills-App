@@ -11,6 +11,7 @@ import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow } from '../sheets/SpendSheets';
 import { placeAvgLabels, textWidth, type Box } from './chartLabels';
+import { IconChevronDown } from '../icons';
 
 type Range = 'month' | 'last7' | 'custom';
 
@@ -53,11 +54,18 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
         </div>
         {!meta.completedCount && <p className="sub">The averages appear after a pay period finishes.</p>}
       </section>
+      {/* Hidden pay periods: collapsed to a count until opened; gone when nothing is hidden. */}
       {p.graphRange === 'custom' && hiddenRows.length > 0 && (
-        <section className="card">
-          <div className="card-head"><span className="lbl">Hidden from the chart</span><button type="button" className="link-btn" onClick={() => unhide()}>Show all</button></div>
-          <div className="chips">{hiddenRows.map((r) => <button key={r.id} type="button" className="cp" onClick={() => unhide(r.id)}>{fmtRange(r.startMs, r.endMs)} · Show</button>)}</div>
-        </section>
+        <details className="card disclosure hidden-periods">
+          <summary>
+            <span className="hidden-head"><span className="lbl">Hidden from the chart</span><span className="count" aria-label={`${hiddenRows.length} hidden`}>{hiddenRows.length}</span></span>
+            <IconChevronDown />
+          </summary>
+          <div className="hidden-body">
+            <div className="row-between"><span className="sub">Tap one to show it again.</span><button type="button" className="link-btn" onClick={() => unhide()}>Show all</button></div>
+            <div className="chips hidden-list">{hiddenRows.map((r) => <button key={r.id} type="button" className="cp" onClick={() => unhide(r.id)}>{fmtRange(r.startMs, r.endMs)} · Show</button>)}</div>
+          </div>
+        </details>
       )}
       {avg.length > 0 && (
         <section className="card flush">

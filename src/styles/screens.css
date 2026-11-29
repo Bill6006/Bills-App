@@ -193,3 +193,11 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .period-balance { padding-top: 10px; border-top: 1px solid var(--line); }
 .period-balance .main-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .period-balance .amt { font-size: 18px; }
+
+/* Trends: hidden pay periods, collapsed to a count until opened; a long list scrolls inside. */
+/* A plain block, so the card's gap doesn't leave space under the heading while it's closed. */
+details.hidden-periods { display: block; }
+.hidden-periods .hidden-head { display: inline-flex; align-items: center; gap: 8px; }
+.hidden-periods .count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 800; color: var(--text-2); background: var(--surface-3); }
+.hidden-periods .hidden-body { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.hidden-periods .hidden-list { max-height: 168px; overflow-y: auto; overscroll-behavior: contain; }

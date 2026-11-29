@@ -3,18 +3,35 @@ import { addDaysMs, addMonthsKey, fmtMonthLong, fmtRange, isoDate, monthEndMs, m
 import { round2 } from '../engine/money';
 import type { PlanEngine } from '../engine/plan';
 import {
-  entriesInRange, monthSummary, nextPeriod, periodForDate, prevPeriod, snapshotForRange, spendingMoneyForPeriod, transfersInRange, type CategoryRow, type Period, type Snapshot,
+  entriesInRange, monthSpendingLimit, monthSummary, nextPeriod, periodForDate, periodSpendingLimit, prevPeriod, snapshotForRange, transfersInRange, type CategoryRow, type Period, type Snapshot,
 } from '../engine/spending';
 import { MISC_ID, type AppData, type SpendEntry, type SpendTransfer } from '../engine/types';
 
 export type Scope = { kind: 'period'; period: Period } | { kind: 'month'; mk: MonthKey };
 
-export function scopeRange(engine: PlanEngine, scope: Scope): { startMs: number; endMs: number; title: string; snapshot: Snapshot } {
+/**
+ * Overall spending for a pay period or month: the spending limit (the real spending money, see periodSpendingLimit),
+ * what's logged, what's left of it, and how far the budgets go past it (0 when they fit). Budget allocations are
+ * per budget and stay in the snapshot.
+ */
+export interface SpendTotals { limit: number; spent: number; remaining: number; budgets: number; overBudgeted: number }
+
+export function spendTotals(snapshot: Snapshot, limit: number): SpendTotals {
+  const spent = round2(snapshot.totals.spent);
+  const budgets = round2(snapshot.totals.budget);
+  const over = round2(budgets - limit);
+  return { limit: round2(limit), spent, remaining: round2(limit - spent), budgets, overBudgeted: over > 0.004 ? over : 0 };
+}
+
+export function scopeRange(engine: PlanEngine, scope: Scope): { startMs: number; endMs: number; title: string; snapshot: Snapshot; totals: SpendTotals } {
   if (scope.kind === 'period') {
-    return { startMs: scope.period.startMs, endMs: scope.period.endMs, title: fmtRange(scope.period.startMs, scope.period.endMs), snapshot: snapshotForRange(engine, scope.period.startMs, scope.period.endMs) };
+    const snapshot = snapshotForRange(engine, scope.period.startMs, scope.period.endMs);
+    const limit = periodSpendingLimit(engine, scope.period.startMs, scope.period.endMs, snapshot.totals.budget);
+    return { startMs: scope.period.startMs, endMs: scope.period.endMs, title: fmtRange(scope.period.startMs, scope.period.endMs), snapshot, totals: spendTotals(snapshot, limit) };
   }
-  // v117 "Month": pay periods that end in the month (its budgets add up per period).
-  return { startMs: monthStartMs(scope.mk), endMs: monthEndMs(scope.mk), title: fmtMonthLong(scope.mk), snapshot: monthSummary(engine, scope.mk) };
+  // v117 "Month": pay periods that end in the month (its budgets add up per period, and so does its spending money).
+  const snapshot = monthSummary(engine, scope.mk);
+  return { startMs: monthStartMs(scope.mk), endMs: monthEndMs(scope.mk), title: fmtMonthLong(scope.mk), snapshot, totals: spendTotals(snapshot, monthSpendingLimit(engine, scope.mk)) };
 }
 
 export function shiftScope(engine: PlanEngine, scope: Scope, dir: -1 | 1): Scope {
@@ -111,17 +128,6 @@ export function periodStatus(limit: number, spent: number, isCurrent: boolean): 
   if (lim <= 0 && spent > 0.004) return 'bad';
   if (isCurrent) return 'save';
   return '';
-}
-
-/**
- * How far a pay period's budgets go past its spending money, or null when they fit (or no plan covers the period).
- * Shown as a warning only; nothing is adjusted.
- */
-export function overBudgeted(engine: PlanEngine, startMs: number, endMs: number, budgetsTotal: number): { spendingMoney: number; over: number } | null {
-  const money = spendingMoneyForPeriod(engine, startMs, isoDate(endMs).slice(0, 7));
-  if (money == null) return null;
-  const over = round2(Number(budgetsTotal || 0) - Math.max(0, money));
-  return over > 0.004 ? { spendingMoney: round2(money), over } : null;
 }
 
 export interface PeriodBalance { kind: 'leftover' | 'remaining' | 'over' | 'even'; label: string; amount: number; note?: string }

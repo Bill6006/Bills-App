@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { makeDefaultData } from '../src/data/defaults';
 import { PlanEngine } from '../src/engine/plan';
-import { graphData, spendingMoneyForPeriod } from '../src/engine/spending';
+import { graphData, monthSpendingLimit, periodForDate, periodSpendingLimit, periodsEndingInMonth, snapshotForRange, spendingMoneyForPeriod } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
 import { overlaps, placeAvgLabels, textWidth, type Box } from '../src/ui/screens/chartLabels';
-import { overBudgeted, periodBalance, periodStatus } from '../src/state/spendingModels';
+import { periodBalance, periodStatus, scopeRange, spendTotals } from '../src/state/spendingModels';
+import { currentPeriod } from '../src/state/models';
 import { paydayInfo } from '../src/state/models';
 
 const TODAY = '2026-11-20';
@@ -153,11 +154,15 @@ describe('Trends: the spending limit is the real spending money', () => {
     expect(periodStatus(row.limit, 100, false)).toBe('');
   });
 
-  it('warns by how much budgets go past the spending money, and not when they fit', () => {
+  it('says by how much budgets go past the spending money, and nothing when they fit', () => {
+    const e = engineFor(shortData());
     const row = oct(shortData());
-    expect(overBudgeted(engineFor(shortData()), row.startMs, row.endMs, row.budget)).toEqual({ spendingMoney: 250, over: 150 });
+    const snap = snapshotForRange(e, row.startMs, row.endMs);
+    expect(spendTotals(snap, periodSpendingLimit(e, row.startMs, row.endMs, snap.totals.budget))).toEqual({ limit: 250, spent: 280, remaining: -30, budgets: 400, overBudgeted: 150 });
+    const ok = engineFor(data());
     const fits = oct(data());
-    expect(overBudgeted(engineFor(data()), fits.startMs, fits.endMs, fits.budget)).toBeNull();
+    const snap2 = snapshotForRange(ok, fits.startMs, fits.endMs);
+    expect(spendTotals(snap2, periodSpendingLimit(ok, fits.startMs, fits.endMs, snap2.totals.budget)).overBudgeted).toBe(0);
   });
 
   it('equals the budgets total when there is money left after budgets', () => {
@@ -172,5 +177,61 @@ describe('Trends: the spending limit is the real spending money', () => {
     const quiet = graphData(engineFor(d), '2026-11', 'last7', 'last7', []).rows;
     const nov = (rows: typeof quiet) => rows.find((r) => r.id === '2026-11-13_2026-11-28')!.limit;
     expect(nov(withLogs)).toBe(nov(quiet));
+  });
+});
+
+describe('Left to spend uses the real spending money everywhere', () => {
+  function shortData(): AppData {
+    const d = data();
+    d.settings.pay = { ...d.settings.pay, paycheckCap: 700 };
+    d.settings.cushion = 0;
+    d.extras = [
+      { id: 'groc', name: 'Groceries', amount: 300, rule: { type: 'perpay' } },
+      { id: 'gas', name: 'Gas', amount: 100, rule: { type: 'perpay' } },
+    ];
+    d.bills = [{ id: 'rent', name: 'Rent', amount: 900, rule: { type: 'monthly_dom', dom: 1 } }];
+    d.order.bills = ['rent'];
+    d.spendEntries = [];
+    return d;
+  }
+
+  it("Home's left to spend and per-day amount come from the spending money, not the $400 of budgets", () => {
+    const d = shortData();
+    d.spendEntries = [{ id: 's1', extraId: 'groc', extraName: 'Groceries', amount: 60, entryType: 'spend', date: '2026-11-15', note: '', createdAt: '2026-11-15T12:00:00Z' }];
+    const cur = currentPeriod(engineFor(d), TODAY);
+    expect(cur.snapshot.totals.budget).toBe(400);
+    expect(cur.totals).toEqual({ limit: 250, spent: 60, remaining: 190, budgets: 400, overBudgeted: 150 });
+    expect(cur.daysLeft).toBe(9);
+    expect(cur.perDay).toBe(21.11);
+    // Each budget keeps its own amount.
+    expect(cur.snapshot.items.find((r) => r.id === 'groc')?.budget).toBe(300);
+  });
+
+  it('the Spending summary for a pay period does too', () => {
+    const e = engineFor(shortData());
+    const r = scopeRange(e, { kind: 'period', period: periodForDate(e, TODAY) });
+    expect(r.totals).toMatchObject({ limit: 250, remaining: 250, overBudgeted: 150 });
+  });
+
+  it('a month adds up the spending money of the pay periods ending in it', () => {
+    const e = engineFor(shortData());
+    const periods = periodsEndingInMonth(e, '2026-11');
+    expect(periods).toHaveLength(2);
+    const sum = periods.reduce((s, p) => s + periodSpendingLimit(e, p.startMs, p.endMs), 0);
+    expect(monthSpendingLimit(e, '2026-11')).toBe(Math.round(sum * 100) / 100);
+    const r = scopeRange(e, { kind: 'month', mk: '2026-11' });
+    expect(r.snapshot.totals.budget).toBe(800);
+    expect(r.totals.limit).toBe(monthSpendingLimit(e, '2026-11'));
+    expect(r.totals.overBudgeted).toBe(Math.round((800 - r.totals.limit) * 100) / 100);
+  });
+
+  it('is unchanged when the budgets fit in the spending money', () => {
+    const e = engineFor(data());
+    const cur = currentPeriod(e, TODAY);
+    expect(cur.totals.limit).toBe(cur.snapshot.totals.budget);
+    expect(cur.totals.remaining).toBe(cur.snapshot.totals.remaining);
+    const month = scopeRange(e, { kind: 'month', mk: '2026-11' });
+    expect(month.totals.limit).toBe(month.snapshot.totals.budget);
+    expect(month.totals.overBudgeted).toBe(0);
   });
 });

@@ -9,7 +9,8 @@ import { fmtMoney, round2 } from '../engine/money';
 import { debtSummary, lastPaymentDate, loanOutlook, missedDueDates, payoffMonth, payoffSchedule, type DebtSummary } from '../engine/loans';
 import type { MonthPlan, PlanEngine, PlanRow } from '../engine/plan';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex, type MinimumInfo } from '../engine/pocket';
-import { nextPeriod, periodForDate, snapshotForRange, type Period, type Snapshot } from '../engine/spending';
+import { nextPeriod, periodForDate, periodSpendingLimit, snapshotForRange, type Period, type Snapshot } from '../engine/spending';
+import { spendTotals, type SpendTotals } from './spendingModels';
 import { getPaydaysForPay, paydayAmountInfo, paydayMoveTo } from '../engine/schedule';
 
 export interface PaydayInfo {
@@ -159,6 +160,8 @@ export function entriesForDay(engine: PlanEngine, ms: number): Entry[] {
 export interface CurrentPeriod {
   period: Period;
   snapshot: Snapshot;
+  /** Spending limit (real spending money), spent, and what's left of it. */
+  totals: SpendTotals;
   daysLeft: number;
   perDay: number;
   startPayday: PaydayInfo | null;
@@ -167,11 +170,12 @@ export interface CurrentPeriod {
 export function currentPeriod(engine: PlanEngine, today: IsoDate): CurrentPeriod {
   const period = periodForDate(engine, today);
   const snapshot = snapshotForRange(engine, period.startMs, period.endMs);
+  const totals = spendTotals(snapshot, periodSpendingLimit(engine, period.startMs, period.endMs, snapshot.totals.budget));
   const todayMs = parseISOToMs(today);
   const daysLeft = Math.max(1, Math.round((period.endMs - todayMs) / 86400000) + 1);
-  const left = snapshot.totals.remaining;
+  const left = totals.remaining;
   return {
-    period, snapshot, daysLeft, perDay: left > 0 ? round2(left / daysLeft) : 0,
+    period, snapshot, totals, daysLeft, perDay: left > 0 ? round2(left / daysLeft) : 0,
     startPayday: period.startsOnPayday ? paydayInfo(engine, period.startMs) : null,
   };
 }

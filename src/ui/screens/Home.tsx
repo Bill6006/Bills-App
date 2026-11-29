@@ -32,8 +32,9 @@ export function Home() {
   const todayIso = engine.today();
   const cushion = engine.settings.cushion;
   const cur = m.current;
-  const spent = cur.snapshot.totals.spent;
-  const budget = cur.snapshot.totals.budget;
+  // Measured against the pay period's real spending money, even when budgets add up to more.
+  const spent = cur.totals.spent;
+  const limit = cur.totals.limit;
   const startPay = cur.startPayday;
   const showChecklist = startPay && parseISOToMs(todayIso) - startPay.ms <= 3 * 86400000;
   const sync = useSync();
@@ -77,14 +78,14 @@ export function Home() {
           <button type="button" className="card tap" onClick={() => navigate('/spending')}>
             <div className="lbl">Left to spend until payday</div>
             <div className="card-head end">
-              <Money value={cur.snapshot.totals.remaining} size="md" />
+              <Money value={cur.totals.remaining} size="md" />
               <div className="right sub">
                 {cur.perDay > 0 ? <>About {fmtMoney(cur.perDay)} a day<br /></> : null}
                 {cur.daysLeft} day{cur.daysLeft === 1 ? '' : 's'} until {fmtShort(cur.period.endMs + 86400000)}
               </div>
             </div>
-            <Meter pct={budget > 0 ? (spent / budget) * 100 : 0} tone={spent > budget ? 'bad' : undefined} label="Spent this pay period" />
-            <div className="row-between sub"><span>{fmtMoney(spent)} spent of {fmtMoney(budget)}</span><span className="link-btn">Spending <IconChevronRight /></span></div>
+            <Meter pct={limit > 0 ? (spent / limit) * 100 : spent > 0 ? 100 : 0} tone={spent > limit + 0.004 ? 'bad' : undefined} label="Spent this pay period" />
+            <div className="row-between sub"><span>{fmtMoney(spent)} spent of {fmtMoney(limit)}</span><span className="link-btn">Spending <IconChevronRight /></span></div>
             {data.bank.lastTxnDate && <span className="sub">Bank purchases imported through {fmtShort(parseISOToMs(data.bank.lastTxnDate))}</span>}
           </button>
 
