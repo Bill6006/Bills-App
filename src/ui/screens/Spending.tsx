@@ -9,7 +9,7 @@ import type { PlanEngine } from '../../engine/plan';
 import { navigate } from '../../app/router';
 import { update, useActive } from '../../state/store';
 import { useEngine } from '../../state/useEngine';
-import { daysLeftIn, historyGroups, isArchived, meterTone, orderedRows, rangeEntries, rangeTransfers, scopeRange, type Scope } from '../../state/spendingModels';
+import { daysLeftIn, historyGroups, isArchived, meterTone, orderedRows, overBudgeted, rangeEntries, rangeTransfers, scopeRange, type Scope } from '../../state/spendingModels';
 import { Amount, Chip, Meter, Money, Note } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow, openBudgetDetail, openLogSpend, openMoveMoney } from '../sheets/SpendSheets';
@@ -120,6 +120,8 @@ function Budgets({ engine, data, scopeKind, range: r, isCurrent: cur, today: t, 
     const logs = rangeEntries(data, r.startMs, r.endMs);
     const moves = rangeTransfers(data, r.startMs, r.endMs);
     const logDate = cur ? t : isoDate(r.startMs);
+    // Budgets that add up to more than the pay period's spending money: say by how much (nothing is changed).
+    const overBy = scopeKind === 'period' ? overBudgeted(engine, r.startMs, r.endMs, totals.budget) : null;
     const status = cur ? (scopeKind === 'period' ? `${daysLeft} day${daysLeft === 1 ? '' : 's'} until ${fmtShort(r.endMs + 86400000)}` : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left in the month`)
       : r.endMs < parseISOToMs(t) ? 'Finished' : 'Upcoming';
     return (
@@ -133,6 +135,7 @@ function Budgets({ engine, data, scopeKind, range: r, isCurrent: cur, today: t, 
             <span className="sub">{status}</span>
           </span>
         </button>
+        {overBy && <Note tone="warn">Budgets add up to {fmtMoney(overBy.over)} more than this pay period's {fmtMoney(overBy.spendingMoney)} spending money.</Note>}
         {cur && scopeKind === 'period' && daysLeft <= 2 && getPaydaysForMonth(isoDate(r.endMs + 86400000).slice(0, 7), engine.settings).includes(r.endMs + 86400000) && (
           <p className="sub center paid-early-line">Paid early? <button type="button" className="link-btn" onClick={() => movePaydayTo(r.endMs + 86400000, t)}>Start the new pay period today</button></p>
         )}

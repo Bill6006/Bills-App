@@ -228,6 +228,7 @@ export function BudgetsPage({ sub }: { sub?: string }) {
             <dt className="strong">Unassigned</dt><dd className={pay.free < 0 ? 'bad-t' : ''}>{fmtMoney(pay.free)}</dd>
           </div>
         ) : null}
+        {pay && pay.free < -0.004 && <Note tone="warn">Budgets add up to {fmtMoney(-pay.free)} more than this pay period's {fmtMoney(pay.spending)} spending money.</Note>}
         <p className="sub">Budgets are planned costs like groceries and gas. They come out of your spending money, never the Bills account. Whatever isn't budgeted shows as Unassigned.</p>
       </section>
       {list.length === 0 ? (

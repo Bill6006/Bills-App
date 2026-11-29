@@ -3,7 +3,7 @@ import { addDaysMs, addMonthsKey, fmtMonthLong, fmtRange, isoDate, monthEndMs, m
 import { round2 } from '../engine/money';
 import type { PlanEngine } from '../engine/plan';
 import {
-  entriesInRange, monthSummary, nextPeriod, periodForDate, prevPeriod, snapshotForRange, transfersInRange, type CategoryRow, type Period, type Snapshot,
+  entriesInRange, monthSummary, nextPeriod, periodForDate, prevPeriod, snapshotForRange, spendingMoneyForPeriod, transfersInRange, type CategoryRow, type Period, type Snapshot,
 } from '../engine/spending';
 import { MISC_ID, type AppData, type SpendEntry, type SpendTransfer } from '../engine/types';
 
@@ -101,6 +101,27 @@ export function historyGroups(engine: PlanEngine, query: string): HistoryGroup[]
     g.total = round2(g.total + e.amount);
   }
   return [...groups.values()].sort((a, b) => b.startMs - a.startMs);
+}
+
+/** A pay period's status against its spending limit: over it, at 90%+ of it, or current ('' when under). */
+export function periodStatus(limit: number, spent: number, isCurrent: boolean): '' | 'bad' | 'warn' | 'save' {
+  const lim = Math.max(0, Number(limit || 0));
+  if (lim > 0 && spent > lim + 0.004) return 'bad';
+  if (lim > 0 && spent >= round2(lim * 0.9)) return 'warn';
+  if (lim <= 0 && spent > 0.004) return 'bad';
+  if (isCurrent) return 'save';
+  return '';
+}
+
+/**
+ * How far a pay period's budgets go past its spending money, or null when they fit (or no plan covers the period).
+ * Shown as a warning only; nothing is adjusted.
+ */
+export function overBudgeted(engine: PlanEngine, startMs: number, endMs: number, budgetsTotal: number): { spendingMoney: number; over: number } | null {
+  const money = spendingMoneyForPeriod(engine, startMs, isoDate(endMs).slice(0, 7));
+  if (money == null) return null;
+  const over = round2(Number(budgetsTotal || 0) - Math.max(0, money));
+  return over > 0.004 ? { spendingMoney: round2(money), over } : null;
 }
 
 export interface PeriodBalance { kind: 'leftover' | 'remaining' | 'over' | 'even'; label: string; amount: number; note?: string }

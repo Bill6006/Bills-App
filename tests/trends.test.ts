@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { makeDefaultData } from '../src/data/defaults';
 import { PlanEngine } from '../src/engine/plan';
-import { graphData } from '../src/engine/spending';
+import { graphData, spendingMoneyForPeriod } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
 import { overlaps, placeAvgLabels, textWidth, type Box } from '../src/ui/screens/chartLabels';
-import { periodBalance } from '../src/state/spendingModels';
+import { overBudgeted, periodBalance, periodStatus } from '../src/state/spendingModels';
+import { paydayInfo } from '../src/state/models';
 
 const TODAY = '2026-11-20';
 
@@ -110,5 +111,66 @@ describe("Trends: what is left of a pay period's spending limit", () => {
   });
   it('is fully spent at exactly the limit', () => {
     expect(periodBalance(440, 440, true)).toEqual({ kind: 'even', label: 'Fully spent', amount: 0 });
+  });
+});
+
+describe('Trends: the spending limit is the real spending money', () => {
+  // A small paycheck with a big bill: after the Bills move, less is left than the $400 of budgets.
+  function shortData(): AppData {
+    const d = data();
+    d.settings.pay = { ...d.settings.pay, paycheckCap: 700 };
+    d.settings.cushion = 0;
+    d.extras = [
+      { id: 'groc', name: 'Groceries', amount: 300, rule: { type: 'perpay' } },
+      { id: 'gas', name: 'Gas', amount: 100, rule: { type: 'perpay' } },
+    ];
+    d.bills = [{ id: 'rent', name: 'Rent', amount: 900, rule: { type: 'monthly_dom', dom: 1 } }];
+    d.order.bills = ['rent'];
+    // $280 logged in Oct 13 – Oct 28.
+    d.spendEntries = d.spendEntries.filter((e) => e.date < '2026-10-29').map((e) => ({ ...e, extraId: 'groc', amount: 140 }));
+    return d;
+  }
+  const oct = (d: AppData) => graphData(engineFor(d), '2026-11', 'last7', 'last7', []).rows.find((r) => r.id === '2026-10-13_2026-10-28')!;
+
+  it('uses the spending money after the Bills and Savings moves, even when budgets add up to more', () => {
+    const e = engineFor(shortData());
+    const row = oct(shortData());
+    expect(row.budget).toBe(400);
+    expect(row.limit).toBe(250);
+    expect(paydayInfo(e, row.startMs)!.spending).toBe(250);
+    expect(spendingMoneyForPeriod(e, row.startMs, '2026-10')).toBe(250);
+  });
+
+  it('measures leftover, over and the status dot against it', () => {
+    const row = oct(shortData());
+    expect(row.spent).toBe(280);
+    // Against the budgets total this used to look like $120 left over; against the real money it's $30 over.
+    expect(periodBalance(row.budget, row.spent, true)).toMatchObject({ kind: 'leftover', amount: 120 });
+    expect(periodBalance(row.limit, row.spent, true)).toEqual({ kind: 'over', label: 'Over limit', amount: 30 });
+    expect(periodStatus(row.limit, row.spent, false)).toBe('bad');
+    expect(periodStatus(row.limit, 230, false)).toBe('warn');
+    expect(periodStatus(row.limit, 100, true)).toBe('save');
+    expect(periodStatus(row.limit, 100, false)).toBe('');
+  });
+
+  it('warns by how much budgets go past the spending money, and not when they fit', () => {
+    const row = oct(shortData());
+    expect(overBudgeted(engineFor(shortData()), row.startMs, row.endMs, row.budget)).toEqual({ spendingMoney: 250, over: 150 });
+    const fits = oct(data());
+    expect(overBudgeted(engineFor(data()), fits.startMs, fits.endMs, fits.budget)).toBeNull();
+  });
+
+  it('equals the budgets total when there is money left after budgets', () => {
+    const rows = graphData(engineFor(data()), '2026-11', 'last7', 'last7', []).rows;
+    for (const r of rows) expect(r.limit).toBe(r.budget);
+  });
+
+  it("doesn't roll unspent money into the next pay period", () => {
+    const withLogs = graphData(engineFor(data()), '2026-11', 'last7', 'last7', []).rows;
+    const d = data();
+    d.spendEntries = d.spendEntries.filter((e) => e.date >= '2026-11-13');
+    const quiet = graphData(engineFor(d), '2026-11', 'last7', 'last7', []).rows;
+    const nov = (rows: typeof quiet) => rows.find((r) => r.id === '2026-11-13_2026-11-28')!.limit;
+    expect(nov(withLogs)).toBe(nov(quiet));
   });
 });

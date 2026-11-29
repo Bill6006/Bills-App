@@ -5,7 +5,7 @@ import { averageBreakdown, graphData, type GraphMeta, type GraphRow } from '../.
 import type { PlanEngine } from '../../engine/plan';
 import { openSheet } from '../../state/sheets';
 import { update, useActive } from '../../state/store';
-import { displayName, periodBalance, rangeEntries } from '../../state/spendingModels';
+import { displayName, periodBalance, periodStatus, rangeEntries } from '../../state/spendingModels';
 import { Sheet } from '../components/Sheet';
 import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
@@ -77,13 +77,7 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
 }
 
 /** The pay period's status, shown as a dot by its total: over its spending limit, at 90%+ of it, or current (none when under). */
-function status(r: GraphRow): '' | 'bad' | 'warn' | 'save' {
-  const budget = Math.max(0, r.budget);
-  if (budget > 0 && r.spent > budget) return 'bad';
-  if (budget > 0 && r.spent >= round2(budget * 0.9)) return 'warn';
-  if (r.isCurrentPeriod) return 'save';
-  return '';
-}
+const status = (r: GraphRow) => periodStatus(r.limit, r.spent, r.isCurrentPeriod);
 
 /** A short line sample for the legend (the spending-limit marker). */
 function LineKey({ className }: { className: string }) {
@@ -100,7 +94,8 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
   const slot = inner / n;
   const bw = Math.min(46, slot * 0.62);
   const rx = Math.min(8, bw / 3);
-  const scale = Math.max(1, meta.maxSpent, meta.averageSpent, meta.averageUnassigned);
+  // Tall enough for the highest bar, spending limit or average.
+  const scale = Math.max(1, ...meta.rows.map((r) => r.spent), ...meta.rows.map((r) => r.limit), meta.averageSpent, meta.averageUnassigned);
   const y = (v: number) => top + plotH * (1 - Math.max(0, Math.min(1, v / scale)));
   // Each bar's height is its total: what was logged to Unassigned is the purple bottom part, the rest (blue) went to budgets.
   const bars = meta.rows.map((r, i) => {
@@ -133,7 +128,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
         // The purple part's top corners are slightly rounded, so it curves into the blue above it. It runs a little
         // past the bottom so only its top corners show; the bar's own rounded outline clips the rest.
         const cr = Math.min(5, bw / 5, mh / 2);
-        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of a ${fmtMoney(r.budget)} spending limit, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over the limit' : st === 'warn' ? ', 90% or more of the limit' : ''}`;
+        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of a ${fmtMoney(r.limit)} spending limit, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over the limit' : st === 'warn' ? ', 90% or more of the limit' : ''}`;
         return (
           <g key={r.id} className="bar" role="button" tabIndex={0} aria-label={label} onClick={() => onBar(r)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onBar(r); } }}>
@@ -144,7 +139,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
               {mh > 0 && <rect x={cx - bw / 2} y={by + h - mh} width={bw} height={mh + cr + 1} rx={cr} className="seg-unassigned" />}
             </g>
             <rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} className="bar-shape" />
-            {r.budget > 0 && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={y(r.budget)} y2={y(r.budget)} className="budget-tick" />}
+            {r.limit > 0 && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={y(r.limit)} y2={y(r.limit)} className="budget-tick" />}
             <text x={cx} y={H - bottom + 15} textAnchor="middle" className="lab">{fmtShort(r.startMs)}</text>
             {!compact && <text x={cx} y={H - bottom + 27} textAnchor="middle" className="lab faint">to {fmtShort(r.endMs)}</text>}
           </g>
@@ -168,7 +163,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
 
 /** Under the spent total: what's left of the spending limit (or how far over it). Display only. */
 function PeriodBalanceRow({ r }: { r: GraphRow }) {
-  const b = periodBalance(r.budget, r.spent, r.isComplete);
+  const b = periodBalance(r.limit, r.spent, r.isComplete);
   return (
     <div className="row-between period-balance">
       <span className="main-col"><span className="lbl">{b.label}</span>{b.note && <span className="sub">{b.note}</span>}</span>
@@ -230,7 +225,7 @@ function PeriodSheet({ engine, r, onClose }: { engine: PlanEngine; r: GraphRow; 
     <Sheet title={fmtRange(r.startMs, r.endMs)} eyebrow="Pay period" onClose={onClose}
       footer={<button type="button" className="btn ghost" onClick={hide}>Hide from chart</button>}>
       <div className="card-head end"><span><span className="lbl">Spent</span><br /><span className="strong" style={{ fontSize: 22 }}>{fmtMoney(r.spent)}</span></span>
-        <span className="sub right">of a {fmtMoney(r.budget)} spending limit<br />{r.isCurrentPeriod ? <Chip tone="good">Current</Chip> : r.isComplete ? 'Finished' : 'Upcoming'}</span></div>
+        <span className="sub right">of a {fmtMoney(r.limit)} spending limit<br />{r.isCurrentPeriod ? <Chip tone="good">Current</Chip> : r.isComplete ? 'Finished' : 'Upcoming'}</span></div>
       <PeriodBalanceRow r={r} />
       {byBudget.size > 0 && (
         <div className="card flush"><div className="pad lbl">By budget</div><div className="list">

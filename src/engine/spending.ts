@@ -47,14 +47,24 @@ export function planForPeriodStart(engine: PlanEngine, startMs: number, monthHin
 }
 
 /** Unassigned budget: the period's spending money minus every other budget, never below zero. */
+/**
+ * Spending money for the pay period starting at `startMs`: its paycheck (plus extra income in it) minus the Bills and
+ * Savings moves, whatever the budgets add up to. Null when no payday plan covers it.
+ */
+export function spendingMoneyForPeriod(engine: PlanEngine, startMs: number, monthHint: MonthKey): number | null {
+  if (!Number.isFinite(startMs)) return null;
+  const plan = planForPeriodStart(engine, startMs, monthHint);
+  if (!plan || !plan.paydays.length) return null;
+  const payIndex = payIndexForDate(plan, startMs);
+  if (payIndex == null || payIndex < 0) return null;
+  return round2(pocketBase(plan, payIndex, engine.settings));
+}
+
 export function miscBudgetForRange(engine: PlanEngine, startMs: number, endMs: number, projectedBudgetTotal: number, monthHint: MonthKey): number {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 0;
   if (endMs < startMs) [startMs, endMs] = [endMs, startMs];
-  const plan = planForPeriodStart(engine, startMs, monthHint);
-  if (!plan || !plan.paydays.length) return 0;
-  const payIndex = payIndexForDate(plan, startMs);
-  if (payIndex == null || payIndex < 0) return 0;
-  const base = round2(pocketBase(plan, payIndex, engine.settings));
+  const base = spendingMoneyForPeriod(engine, startMs, monthHint);
+  if (base == null) return 0;
   const misc = round2(Math.max(0, base - round2(Number(projectedBudgetTotal || 0))));
   return misc > 0.009 ? misc : 0;
 }
@@ -214,7 +224,13 @@ export function monthSummary(engine: PlanEngine, mk: MonthKey): Snapshot {
 }
 
 export interface GraphRow {
+  /** budget: what the period's budgets and Unassigned add up to (v117's figure, which is more than the spending money when budgets exceed it). */
   id: string; startMs: number; endMs: number; budget: number; spent: number; entryCount: number; isCurrentPeriod: boolean; isComplete: boolean;
+  /**
+   * The period's spending limit: the spending money actually available after the Bills and Savings moves, even when
+   * budgets add up to more (then it's less than `budget`). The budgets total when no payday plan covers the period.
+   */
+  limit: number;
   /** The part of `spent` logged to Unassigned (actual logs, not the Unassigned balance). */
   unassignedSpent: number;
 }
@@ -236,9 +252,11 @@ function graphMeta(rangeMode: GraphMeta['rangeMode'], rows: GraphRow[], extra: P
 }
 
 function makeGraphRow(engine: PlanEngine, startMs: number, endMs: number, todayMs: number): GraphRow {
+  const budget = round2(snapshotForRange(engine, startMs, endMs).totals.budget);
+  const money = spendingMoneyForPeriod(engine, startMs, isoDate(endMs).slice(0, 7));
   return {
     id: `${isoDate(startMs)}_${isoDate(endMs)}`, startMs, endMs,
-    budget: round2(snapshotForRange(engine, startMs, endMs).totals.budget),
+    budget, limit: money == null ? budget : round2(Math.max(0, money)),
     spent: 0, entryCount: 0, unassignedSpent: 0,
     isCurrentPeriod: todayMs >= startMs && todayMs <= endMs,
     isComplete: endMs < todayMs,
