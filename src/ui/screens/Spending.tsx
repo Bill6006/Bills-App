@@ -212,7 +212,7 @@ function ComingPeriods({ engine, data, today, onJump }: { engine: PlanEngine; da
               <span className="title">{fmtRange(r.start, r.end)}{r.now && <Chip tone="good">Now</Chip>}</span>
               <span className="sub">{fmtMoney(r.spending)} spending money{r.names.length ? ` · ${r.names.join(', ')}` : ''}{r.spent > 0 ? ` · ${fmtMoney(r.spent)} spent` : ''}</span>
             </span>
-            <span className="trail"><Amount value={r.free} tone={r.free < -0.004 ? 'bad' : undefined} /><span className="sub">{r.free < -0.004 ? 'short' : 'free'}</span></span>
+            <span className="trail"><Amount value={r.free} tone={r.free < -0.004 ? 'bad' : undefined} /><span className="sub">{r.free < -0.004 ? 'short' : 'unassigned'}</span></span>
           </button>
         ))}
       </div>
