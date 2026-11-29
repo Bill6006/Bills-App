@@ -41,18 +41,17 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
       </div>
       <section className="card">
         {meta.rows.length ? <BarChart meta={meta} onBar={(r) => openPeriod(engine, r)} /> : <p className="sub">No spending logged for these pay periods yet.</p>}
-        <div className="chart-legend sub">
-          <span><i className="swatch bg-bills" /> Budgeted spending</span>
-          <span><i className="swatch bg-unassigned" /> Unassigned spending</span>
-          <span><LineKey className="avg-key" /> Average spent</span>
-          <span><LineKey className="avg-key misc" /> Average Unassigned</span>
-          <span><LineKey className="budget-key" /> Budget</span>
+        <div className="chart-keys">
+          <div className="chart-legend sub">
+            <span><i className="swatch bg-bills" /> Budgeted</span>
+            <span><i className="swatch bg-unassigned" /> Unassigned</span>
+            <span><LineKey className="budget-key" /> Limit</span>
+          </div>
+          <div className="chart-legend sub">
+            <span><i className="dot bg-save" /> Current</span><span><i className="dot bg-warn" /> 90%+</span><span><i className="dot" style={{ background: 'var(--bad)' }} /> Over limit</span>
+          </div>
         </div>
-        <div className="chart-legend sub">
-          <span>By the total:</span>
-          <span><i className="dot bg-save" /> Current</span><span><i className="dot bg-warn" /> 90%+ of budget</span><span><i className="dot" style={{ background: 'var(--bad)' }} /> Over budget</span>
-        </div>
-        <p className="sub">{meta.completedCount ? 'Averages count the finished pay periods shown here.' : 'The averages appear after a pay period finishes.'}</p>
+        {!meta.completedCount && <p className="sub">The averages appear after a pay period finishes.</p>}
       </section>
       {p.graphRange === 'custom' && hiddenRows.length > 0 && (
         <section className="card">
@@ -77,7 +76,7 @@ export function Trends({ engine, mk }: { engine: PlanEngine; mk: MonthKey }) {
   );
 }
 
-/** The pay period's status, shown as a dot by its total: over, 90%+ of budget, or current (none when under budget). */
+/** The pay period's status, shown as a dot by its total: over its spending limit, at 90%+ of it, or current (none when under). */
 function status(r: GraphRow): '' | 'bad' | 'warn' | 'save' {
   const budget = Math.max(0, r.budget);
   if (budget > 0 && r.spent > budget) return 'bad';
@@ -86,24 +85,24 @@ function status(r: GraphRow): '' | 'bad' | 'warn' | 'save' {
   return '';
 }
 
-/** A short line sample for the legend: dashed for the averages, solid for the budget marker. */
+/** A short line sample for the legend (the spending-limit marker). */
 function LineKey({ className }: { className: string }) {
   return <svg className={`line-key ${className}`} width="18" height="8" viewBox="0 0 18 8" aria-hidden="true"><line x1="1" x2="17" y1="4" y2="4" /></svg>;
 }
 
 function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => void }) {
-  const W = 340, H = 210, top = 24, bottom = 34, left = 6, right = 6;
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const n = meta.rows.length;
+  const compact = n >= 5;
+  const W = 340, plotH = 152, top = 20, bottom = compact ? 20 : 32, left = 6, right = 6;
+  const H = top + plotH + bottom;
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const inner = W - left - right;
   const slot = inner / n;
   const bw = Math.min(46, slot * 0.62);
   const rx = Math.min(8, bw / 3);
-  const plotH = H - top - bottom;
   const scale = Math.max(1, meta.maxSpent, meta.averageSpent, meta.averageUnassigned);
   const y = (v: number) => top + plotH * (1 - Math.max(0, Math.min(1, v / scale)));
-  const compact = n >= 5;
-  // Each bar's height is its total; the purple top part is what was logged to Unassigned, the rest (blue) to budgets.
+  // Each bar's height is its total: what was logged to Unassigned is the purple bottom part, the rest (blue) went to budgets.
   const bars = meta.rows.map((r, i) => {
     const cx = left + slot * i + slot / 2;
     const v = Math.max(0, r.spent);
@@ -128,15 +127,13 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
 
   return (
     <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Spending per pay period: budgeted and Unassigned">
-      <defs>
-        {/* A few pixels where purple fades into blue, so the bar reads as one piece. */}
-        <linearGradient id={`${uid}-blend`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" className="blend-from" /><stop offset="1" className="blend-to" /></linearGradient>
-      </defs>
       <line x1={left} x2={W - right} y1={H - bottom} y2={H - bottom} className="axis" />
       {bars.map(({ r, cx, v, h, by, mh, st }, i) => {
         const clip = `${uid}-bar${i}`;
-        const blend = Math.min(4, mh, h - mh);
-        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of ${fmtMoney(r.budget)} budgeted, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over budget' : st === 'warn' ? ', 90% or more of budget' : ''}`;
+        // The purple part's top corners are slightly rounded, so it curves into the blue above it. It runs a little
+        // past the bottom so only its top corners show; the bar's own rounded outline clips the rest.
+        const cr = Math.min(5, bw / 5, mh / 2);
+        const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of a ${fmtMoney(r.budget)} spending limit, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over the limit' : st === 'warn' ? ', 90% or more of the limit' : ''}`;
         return (
           <g key={r.id} className="bar" role="button" tabIndex={0} aria-label={label} onClick={() => onBar(r)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onBar(r); } }}>
@@ -144,8 +141,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
             <clipPath id={clip}><rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} /></clipPath>
             <g className="bar-fill" clipPath={`url(#${clip})`} opacity={r.isComplete || r.isCurrentPeriod ? 1 : 0.55}>
               <rect x={cx - bw / 2} y={by} width={bw} height={h} className={v > 0 ? 'seg-budgeted' : 'seg-empty'} />
-              {mh > 0 && <rect x={cx - bw / 2} y={by} width={bw} height={mh} className="seg-unassigned" />}
-              {blend > 0.5 && <rect x={cx - bw / 2} y={by + mh - blend / 2} width={bw} height={blend} fill={`url(#${uid}-blend)`} />}
+              {mh > 0 && <rect x={cx - bw / 2} y={by + h - mh} width={bw} height={mh + cr + 1} rx={cr} className="seg-unassigned" />}
             </g>
             <rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} className="bar-shape" />
             {r.budget > 0 && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={y(r.budget)} y2={y(r.budget)} className="budget-tick" />}
@@ -154,8 +150,9 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
           </g>
         );
       })}
-      {showMisc && <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" aria-hidden="true" />}
-      {showAvg && <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" aria-hidden="true" />}
+      {/* Each dashed average line has a thin casing in the card's colour, so it stays clear where it crosses a bar. */}
+      {showMisc && <g aria-hidden="true"><line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-case" /><line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" /></g>}
+      {showAvg && <g aria-hidden="true"><line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-case" /><line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" /></g>}
       {/* Totals and average labels go above the lines (with a halo) so a line crossing one doesn't cut through it. */}
       <g aria-hidden="true">
         {bars.map(({ r, cx, by, st, val }) => (
@@ -200,7 +197,7 @@ function PeriodSheet({ engine, r, onClose }: { engine: PlanEngine; r: GraphRow; 
     <Sheet title={fmtRange(r.startMs, r.endMs)} eyebrow="Pay period" onClose={onClose}
       footer={<button type="button" className="btn ghost" onClick={hide}>Hide from chart</button>}>
       <div className="card-head end"><span><span className="lbl">Spent</span><br /><span className="strong" style={{ fontSize: 22 }}>{fmtMoney(r.spent)}</span></span>
-        <span className="sub right">of {fmtMoney(r.budget)} budgeted<br />{r.isCurrentPeriod ? <Chip tone="good">Current</Chip> : r.isComplete ? 'Finished' : 'Upcoming'}</span></div>
+        <span className="sub right">of a {fmtMoney(r.budget)} spending limit<br />{r.isCurrentPeriod ? <Chip tone="good">Current</Chip> : r.isComplete ? 'Finished' : 'Upcoming'}</span></div>
       {byBudget.size > 0 && (
         <div className="card flush"><div className="pad lbl">By budget</div><div className="list">
           {[...byBudget.values()].sort((a, b) => b.total - a.total).map((b) => (

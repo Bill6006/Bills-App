@@ -56,6 +56,8 @@
   --bills: #8AAEEF;
   /* Unassigned spending (Trends chart). */
   --unassigned: #B293F2;
+  /* The average-Unassigned line: lighter than the bars' purple so its dashes show across them. */
+  --unassigned-line: #DCCBFF;
   --save: #60CC9F;
   --warn: #F0A44B;
   --bad: #F2727C;
@@ -87,6 +89,7 @@
     --on-brass: #FFFFFF;
     --bills: #3761B0;
     --unassigned: #6E4CC4;
+    --unassigned-line: #45248F;
     --save: #17865C;
     --warn: #A95E07;
     --bad: #BE3542;
@@ -118,6 +121,7 @@
   --on-brass: #FFFFFF;
   --bills: #3761B0;
   --unassigned: #6E4CC4;
+  --unassigned-line: #45248F;
   --save: #17865C;
   --warn: #A95E07;
   --bad: #BE3542;
