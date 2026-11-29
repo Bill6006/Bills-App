@@ -37,7 +37,7 @@ While you edit a bill, a spending budget, extra income, a loan's payment, your m
 
 ## Autopay or manual
 
-Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. It's a label only: totals, the Bills transfer and due dates don't change.
+Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. On Home, **Coming up** shows the gold **M** on Manual bills only, so the ones you pay yourself stand out. It's a label only: totals, the Bills transfer and due dates don't change.
 
 ## Paid early or late
 

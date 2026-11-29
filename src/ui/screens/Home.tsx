@@ -7,7 +7,7 @@ import { useEngine, useRealEngine } from '../../state/useEngine';
 import { update, useActive, useStore } from '../../state/store';
 import { homeModel, type Entry, type PaydayInfo } from '../../state/models';
 import { Guilloche } from '../components/Guilloche';
-import { Amount, DateBadge, Meter, Money, Note, SplitBar } from '../components/bits';
+import { Amount, DateBadge, Meter, Money, Note, PayTag, SplitBar } from '../components/bits';
 import { openWhy } from '../sheets/WhySheet';
 import { openEntry } from '../sheets/EntrySheet';
 import { movePaydayTo, openMovePayday } from '../sheets/MovePaydaySheet';
@@ -23,6 +23,8 @@ export function Home() {
   const engine = useEngine();
   const data = useActive();
   const m = useMemo(() => homeModel(engine), [engine]);
+  // Bills marked Manual get a gold M in Coming up; Autopay and unmarked bills show nothing here.
+  const manualBills = useMemo(() => new Set(data.bills.filter((b) => b.payMethod === 'manual').map((b) => b.id)), [data.bills]);
   const real = useRealEngine();
   const realNow = real ? real.rowFor(m.todayMs)?.billsBalanceWorking ?? null : null;
   const todayIso = engine.today();
@@ -104,7 +106,7 @@ export function Home() {
           <section className="card flush">
             <div className="card-head pad"><span className="lbl">Coming up</span><button type="button" className="link-btn" onClick={() => navigate('/timeline')}>Timeline <IconChevronRight /></button></div>
             {m.comingUp.length ? (
-              <div className="list">{m.comingUp.map((e) => <ComingRow key={e.key} e={e} lowestMs={m.lowest?.ms} onOpen={() => openEntry(engine, e)} />)}</div>
+              <div className="list">{m.comingUp.map((e) => <ComingRow key={e.key} e={e} lowestMs={m.lowest?.ms} manual={e.kind === 'bill' && !e.debtId && !!e.itemId && manualBills.has(e.itemId)} onOpen={() => openEntry(engine, e)} />)}</div>
             ) : <p className="sub pad">Nothing due in the next three weeks.</p>}
           </section>
 
@@ -130,7 +132,7 @@ export function Home() {
   );
 }
 
-function ComingRow({ e, lowestMs, onOpen }: { e: Entry; lowestMs?: number; onOpen: () => void }) {
+function ComingRow({ e, lowestMs, manual, onOpen }: { e: Entry; lowestMs?: number; manual?: boolean; onOpen: () => void }) {
   return (
     <button type="button" className={`row ${e.kind === 'payday' ? 'is-pay' : ''} ${e.kind === 'adjust' ? 'is-adjust' : ''}`} onClick={onOpen}>
       <DateBadge ms={e.ms} />
@@ -138,7 +140,10 @@ function ComingRow({ e, lowestMs, onOpen }: { e: Entry; lowestMs?: number; onOpe
         <span className="title">{e.title} {e.debtId && <span className="chip bills">Loan</span>} {e.ms === lowestMs && e.kind === 'bill' && <span className="chip warn">Lowest</span>}</span>
         <span className="sub">{e.kind === 'withdrawal' ? `Savings after: ${fmtMoney(e.savingsAfter)}` : e.kind === 'adjust' ? `${e.detail}. Bills after: ${fmtMoney(e.billsAfter)}` : `Bills after: ${fmtMoney(e.billsAfter)}`}</span>
       </span>
-      <span className="trail"><Amount value={e.amount} signed tone={e.amount > 0 ? 'pos' : undefined} /></span>
+      <span className="trail">
+        <Amount value={e.amount} signed tone={e.amount > 0 ? 'pos' : undefined} />
+        {manual && <span className="sub trail-meta"><PayTag method="manual" /></span>}
+      </span>
     </button>
   );
 }
