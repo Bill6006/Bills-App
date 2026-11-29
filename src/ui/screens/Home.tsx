@@ -191,7 +191,7 @@ function PaidEarly({ ms, days }: { ms: number; days: number }) {
       {days >= 1 && days <= 3
         ? <><span>Paid early?</span><button type="button" className="link-btn" onClick={() => movePaydayTo(ms, today)}>Count it today</button><span aria-hidden="true">·</span></>
         : null}
-      <button type="button" className="link-btn" onClick={() => openMovePayday(ms)}>Paid on a different day?</button>
+      <button type="button" className="link-btn" onClick={() => openMovePayday(ms)}>Different day or amount?</button>
     </div>
   );
 }
@@ -219,7 +219,7 @@ function PaydayChecklist({ info, checks, isToday }: { info: PaydayInfo; checks: 
           <Amount value={k === 'bills' ? info.billsMove : info.savingsMove} />
         </button>
       ))}
-      <div className="paid-early sub"><button type="button" className="link-btn" onClick={() => openMovePayday(info.ms)}>Came on a different day?</button></div>
+      <div className="paid-early sub"><button type="button" className="link-btn" onClick={() => openMovePayday(info.ms)}>Different day or amount?</button></div>
     </section>
   );
 }

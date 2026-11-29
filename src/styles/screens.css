@@ -188,3 +188,8 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 /* "Paid early?" links on payday cards and the Spending summary */
 .paid-early { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
 .paid-early-line { margin-top: -4px; }
+
+/* Pay period sheet (Trends): leftover, remaining or over the limit, right under the spent total. */
+.period-balance { padding-top: 10px; border-top: 1px solid var(--line); }
+.period-balance .main-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.period-balance .amt { font-size: 18px; }

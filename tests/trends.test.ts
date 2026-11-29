@@ -4,6 +4,7 @@ import { PlanEngine } from '../src/engine/plan';
 import { graphData } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
 import { overlaps, placeAvgLabels, textWidth, type Box } from '../src/ui/screens/chartLabels';
+import { periodBalance } from '../src/state/spendingModels';
 
 const TODAY = '2026-11-20';
 
@@ -93,5 +94,21 @@ describe('Trends: average labels stay apart', () => {
     const [a, b] = place([{ lineY: 2, text: 'avg $900' }, { lineY: H - bottom, text: 'avg $1' }]);
     expect(a).toBeGreaterThanOrEqual(9);
     expect(b).toBeLessThanOrEqual(H - bottom - 3);
+  });
+});
+
+describe("Trends: what is left of a pay period's spending limit", () => {
+  it('shows leftover (with the savings note) for a finished period under its limit', () => {
+    expect(periodBalance(500, 320.5, true)).toEqual({ kind: 'leftover', label: 'Leftover', amount: 179.5, note: 'Potential additional savings' });
+  });
+  it('says remaining for a period that is not finished', () => {
+    expect(periodBalance(500, 100, false)).toEqual({ kind: 'remaining', label: 'Remaining', amount: 400 });
+  });
+  it('shows how far over the limit', () => {
+    expect(periodBalance(500, 680.25, true)).toEqual({ kind: 'over', label: 'Over limit', amount: 180.25 });
+    expect(periodBalance(500, 600, false).kind).toBe('over');
+  });
+  it('is fully spent at exactly the limit', () => {
+    expect(periodBalance(440, 440, true)).toEqual({ kind: 'even', label: 'Fully spent', amount: 0 });
   });
 });

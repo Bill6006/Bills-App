@@ -89,7 +89,19 @@ function PayEditor({ pay, onChange, today, label }: { pay: PaySchedule; onChange
           </div>
         </div>
       )}
-      <p className="sub">Got paid early or late once? Tap that payday on the Timeline (or Home's payday card) and pick the day the money came.</p>
+      {(pay.amounts || []).length > 0 && (
+        <div className="stack">
+          <span className="lbl">Paid a different amount, just that once</span>
+          <div className="chips">
+            {(pay.amounts || []).map((a) => (
+              <span key={a.date} className="cp on with-x">{fmtShort(parseISOToMs(a.date))}: {fmtMoney(a.amount)}
+                <button type="button" aria-label={`Put the ${a.date} paycheck back to its usual amount`} onClick={() => set({ amounts: (pay.amounts || []).filter((x) => x.date !== a.date) })}><IconClose /></button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="sub">Got paid early, late or a different amount once? Tap that payday on the Timeline (or Home's payday card) and pick the day the money came and how much.</p>
     </div>
   );
 }

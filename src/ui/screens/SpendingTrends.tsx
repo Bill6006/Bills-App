@@ -5,7 +5,7 @@ import { averageBreakdown, graphData, type GraphMeta, type GraphRow } from '../.
 import type { PlanEngine } from '../../engine/plan';
 import { openSheet } from '../../state/sheets';
 import { update, useActive } from '../../state/store';
-import { displayName, rangeEntries } from '../../state/spendingModels';
+import { displayName, periodBalance, rangeEntries } from '../../state/spendingModels';
 import { Sheet } from '../components/Sheet';
 import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
@@ -166,6 +166,17 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
   );
 }
 
+/** Under the spent total: what's left of the spending limit (or how far over it). Display only. */
+function PeriodBalanceRow({ r }: { r: GraphRow }) {
+  const b = periodBalance(r.budget, r.spent, r.isComplete);
+  return (
+    <div className="row-between period-balance">
+      <span className="main-col"><span className="lbl">{b.label}</span>{b.note && <span className="sub">{b.note}</span>}</span>
+      <Amount value={b.amount} tone={b.kind === 'over' ? 'bad' : b.kind === 'even' ? undefined : 'pos'} />
+    </div>
+  );
+}
+
 /** Chart text on a small card-coloured patch sized to the text (measured once drawn, and again when fonts finish loading). */
 function BackedText({ x, y, anchor, className, text, children }: { x: number; y: number; anchor: 'start' | 'middle' | 'end'; className: string; text: string; children?: ReactNode }) {
   const ref = useRef<SVGTextElement>(null);
@@ -220,6 +231,7 @@ function PeriodSheet({ engine, r, onClose }: { engine: PlanEngine; r: GraphRow; 
       footer={<button type="button" className="btn ghost" onClick={hide}>Hide from chart</button>}>
       <div className="card-head end"><span><span className="lbl">Spent</span><br /><span className="strong" style={{ fontSize: 22 }}>{fmtMoney(r.spent)}</span></span>
         <span className="sub right">of a {fmtMoney(r.budget)} spending limit<br />{r.isCurrentPeriod ? <Chip tone="good">Current</Chip> : r.isComplete ? 'Finished' : 'Upcoming'}</span></div>
+      <PeriodBalanceRow r={r} />
       {byBudget.size > 0 && (
         <div className="card flush"><div className="pad lbl">By budget</div><div className="list">
           {[...byBudget.values()].sort((a, b) => b.total - a.total).map((b) => (

@@ -33,7 +33,7 @@ Instead of logging each purchase, import your bank's monthly **PDF statement** (
 
 ## Spending trends
 
-Spending › Trends charts what you spent each pay period. Each bar is split into what you logged to Unassigned (purple, at the bottom) and what you logged to your budgets (blue, above it), so the bar's height and the total above it stay the full amount spent. The gold dashed line is your average spent and the purple dashed line your average Unassigned spending, each labeled "avg" in its own color, both from the finished pay periods shown (hide one by tapping its bar). The grey marker on each bar is that period's spending limit (all its spending money: budgets plus Unassigned), and a dot by the total shows its status: green for the current period, orange at 90% of the limit, red when over it.
+Spending › Trends charts what you spent each pay period. Each bar is split into what you logged to Unassigned (purple, at the bottom) and what you logged to your budgets (blue, above it), so the bar's height and the total above it stay the full amount spent. The gold dashed line is your average spent and the purple dashed line your average Unassigned spending, each labeled "avg" in its own color, both from the finished pay periods shown (hide one by tapping its bar). The grey marker on each bar is that period's spending limit (all its spending money: budgets plus Unassigned), and a dot by the total shows its status: green for the current period, orange at 90% of the limit, red when over it. Tap a bar for that pay period's breakdown, including what's left of its limit (Leftover for a finished period, Remaining for the current one) or how far over it went.
 
 ## See the effect before you save
 
@@ -47,9 +47,9 @@ Each bill can be marked **Autopay** or **Manual** under Payment method when you 
 
 Below Payment method, a bill can also be labeled with the account it's paid from: **Credit Card (CC)**, **Bills Account (BA)** or **Regma Checking (RC)** to start. It's optional, and tapping the selected account again clears it. The short form shows in muted text before the A or M, like **CC · A** (just **CC** or just **A** when only one is set). In Coming up, a Manual bill shows its account beside the M, like **RC · M**. Rename accounts, change their short forms (up to 4 characters), add or remove them in **Settings › Payment accounts**; removing one clears it from the bills that used it. Like the payment method, it's a label only, saved with your data, backups and cloud sync, and bill names are never changed.
 
-## Paid early or late
+## Paid early, late or a different amount
 
-When a paycheck comes on a different day just once, tap **Paid early? Start the new pay period today** on Spending (shown the last couple of days of a pay period), **Paid on a different day?** on Home's payday card, or the payday on the Timeline, and pick the day the money came. That paycheck then counts on that day everywhere: its pay period (so a purchase that day lands in the new period), per-paycheck budgets, and the Bills and Savings moves. The usual schedule doesn't change, and it can be moved back any time (Plan › Income lists these one-time changes).
+When a paycheck comes on a different day or in a different amount just once, tap **Different day or amount?** on Home's payday card (or the payday on the Timeline), or **Paid early? Start the new pay period today** on Spending (shown the last couple of days of a pay period). Pick the day the money came and how much; a live preview shows what it does to Unassigned. That paycheck then counts that way everywhere: its pay period (so a purchase that day lands in the new period), per-paycheck budgets, and the Bills and Savings moves (a different amount changes that pay period's spending money). The usual schedule and amount don't change, and either can be put back any time (Plan › Income lists these one-time changes).
 
 ## Loans update themselves
 

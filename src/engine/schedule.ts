@@ -8,7 +8,7 @@ import {
   parseMonthKey, toDateObj, type MonthKey,
 } from './dates';
 import { clampInt, round2 } from './money';
-import type { PaydayMove, PaySchedule, RecurringItem, Rule, Settings } from './types';
+import type { PaydayAmount, PaydayMove, PaySchedule, RecurringItem, Rule, Settings } from './types';
 
 export interface Occ { id: string; name: string; amount: number; debtId?: string }
 export type OccMap = Map<number, Occ[]>;
@@ -45,6 +45,51 @@ export function paydayMoveTo(iso: string, settings: Pick<Settings, 'pay' | 'pay2
 
 /** The usual date of the payday shown on this date (itself when it wasn't moved). */
 export const usualPayday = (iso: string, settings: Pick<Settings, 'pay' | 'pay2'>): string => paydayMoveTo(iso, settings)?.from ?? iso;
+
+const validAmounts = (pay: Partial<PaySchedule> | null | undefined): PaydayAmount[] =>
+  (Array.isArray(pay?.amounts) ? pay!.amounts : []).filter((a) => a && ISO_RE.test(String(a.date)) && Number.isFinite(Number(a.amount)) && Number(a.amount) > 0);
+
+/** For one pay schedule: the usual date of its payday shown on `iso` (itself when that payday wasn't moved). */
+function usualForPay(pay: Partial<PaySchedule>, iso: string): string {
+  const m = validMoves(pay).find((x) => x.to === iso && x.from !== x.to && scheduledPaydaysForPay(x.from.slice(0, 7), pay).includes(parseISOToMs(x.from)));
+  return m ? m.from : iso;
+}
+
+/** What one pay schedule pays on its payday shown on `iso`: the one-time amount when one is set, else its usual paycheck. */
+export function paycheckOn(pay: Partial<PaySchedule>, iso: string): number {
+  const usual = Number(pay.paycheckCap || 0);
+  if (!pay.amounts?.length) return usual;
+  const a = validAmounts(pay).find((x) => x.date === usualForPay(pay, iso));
+  return a ? round2(Number(a.amount)) : usual;
+}
+
+export interface PaydayAmountInfo { which: 'pay' | 'pay2'; usualDate: string; usual: number; amount: number; oneTime: boolean }
+
+/** The paycheck on the payday shown on `iso` (the first schedule paid that day): its usual and actual amount. */
+export function paydayAmountInfo(iso: string, settings: Pick<Settings, 'pay' | 'pay2'>): PaydayAmountInfo | null {
+  for (const which of ['pay', 'pay2'] as const) {
+    const pay = settings[which];
+    if (!pay || !getPaydaysForPay(iso.slice(0, 7), pay).includes(parseISOToMs(iso))) continue;
+    const usualDate = usualForPay(pay, iso);
+    const a = validAmounts(pay).find((x) => x.date === usualDate);
+    const usual = Number(pay.paycheckCap || 0);
+    return { which, usualDate, usual, amount: a ? round2(Number(a.amount)) : usual, oneTime: !!a };
+  }
+  return null;
+}
+
+/**
+ * Count a different amount for the one paycheck usually paid on `usualIso` (or back to the usual amount with null
+ * or the usual amount itself). Only that paycheck changes. Returns false when that schedule has no payday then.
+ */
+export function setPaydayAmount(settings: Pick<Settings, 'pay' | 'pay2'>, which: 'pay' | 'pay2', usualIso: string, amount: number | null): boolean {
+  const pay = settings[which];
+  if (!pay || !scheduledPaydaysForPay(usualIso.slice(0, 7), pay).includes(parseISOToMs(usualIso))) return false;
+  const rest = validAmounts(pay).filter((a) => a.date !== usualIso);
+  const back = amount == null || !(amount > 0) || Math.abs(amount - Number(pay.paycheckCap || 0)) < 0.005;
+  pay.amounts = back ? rest : [...rest, { date: usualIso, amount: round2(amount) }].sort((a, b) => a.date.localeCompare(b.date));
+  return true;
+}
 
 /**
  * Move one payday to the day the money came (or back to its usual day when they're the same). Applies to every pay
@@ -225,10 +270,9 @@ export function getPayCapInfoForMonth(monthKey: MonthKey, settings: Settings, pa
   const p2days = p2 ? getPaydaysForPay(monthKey, p2) : [];
   const baseCaps = new Map<number, number>(), cap1Caps = new Map<number, number>(), cap2Caps = new Map<number, number>();
   for (const d of days) { baseCaps.set(d, 0); cap1Caps.set(d, 0); cap2Caps.set(d, 0); }
-  const cap1 = Number(p1.paycheckCap || 0);
-  for (const d of p1days) if (baseCaps.has(d)) { baseCaps.set(d, baseCaps.get(d)! + cap1); cap1Caps.set(d, cap1Caps.get(d)! + cap1); }
-  const cap2 = p2 ? Number(p2.paycheckCap || 0) : 0;
-  for (const d of p2days) if (baseCaps.has(d)) { baseCaps.set(d, baseCaps.get(d)! + cap2); cap2Caps.set(d, cap2Caps.get(d)! + cap2); }
+  // Each payday's paycheck is the usual amount, or the one-time amount set for that paycheck.
+  for (const d of p1days) if (baseCaps.has(d)) { const cap1 = paycheckOn(p1, isoDate(d)); baseCaps.set(d, baseCaps.get(d)! + cap1); cap1Caps.set(d, cap1Caps.get(d)! + cap1); }
+  for (const d of p2days) if (p2 && baseCaps.has(d)) { const cap2 = paycheckOn(p2, isoDate(d)); baseCaps.set(d, baseCaps.get(d)! + cap2); cap2Caps.set(d, cap2Caps.get(d)! + cap2); }
 
   const occ = occurrencesForMonth(monthKey, Array.isArray(settings.otherIncomes) ? settings.otherIncomes : [], settings);
   const alloc = new Array<number>(days.length).fill(0);

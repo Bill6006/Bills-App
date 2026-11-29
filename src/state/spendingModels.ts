@@ -103,6 +103,19 @@ export function historyGroups(engine: PlanEngine, query: string): HistoryGroup[]
   return [...groups.values()].sort((a, b) => b.startMs - a.startMs);
 }
 
+export interface PeriodBalance { kind: 'leftover' | 'remaining' | 'over' | 'even'; label: string; amount: number; note?: string }
+
+/**
+ * A pay period's spending limit minus what was logged: left over (a finished period, which could go to savings),
+ * still remaining (a period not finished yet), over the limit, or exactly spent. Informational only.
+ */
+export function periodBalance(limit: number, spent: number, finished: boolean): PeriodBalance {
+  const diff = round2(Number(limit || 0) - Number(spent || 0));
+  if (diff < -0.004) return { kind: 'over', label: 'Over limit', amount: round2(-diff) };
+  if (diff > 0.004) return finished ? { kind: 'leftover', label: 'Leftover', amount: diff, note: 'Potential additional savings' } : { kind: 'remaining', label: 'Remaining', amount: diff };
+  return { kind: 'even', label: 'Fully spent', amount: 0 };
+}
+
 export function daysLeftIn(engine: PlanEngine, endMs: number): number {
   const t = parseISOToMs(engine.today());
   return Math.max(0, Math.round((endMs - t) / 86400000) + 1);

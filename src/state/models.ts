@@ -10,7 +10,7 @@ import { debtSummary, lastPaymentDate, loanOutlook, missedDueDates, payoffMonth,
 import type { MonthPlan, PlanEngine, PlanRow } from '../engine/plan';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex, type MinimumInfo } from '../engine/pocket';
 import { nextPeriod, periodForDate, snapshotForRange, type Period, type Snapshot } from '../engine/spending';
-import { getPaydaysForPay, paydayMoveTo } from '../engine/schedule';
+import { getPaydaysForPay, paydayAmountInfo, paydayMoveTo } from '../engine/schedule';
 
 export interface PaydayInfo {
   ms: number;
@@ -137,7 +137,12 @@ export function entriesForDay(engine: PlanEngine, ms: number): Entry[] {
     bills = round2(bills + r.transferIn);
     savings = round2(savings + r.savingsIn);
     const moved = paydayMoveTo(isoDate(ms), engine.settings);
-    out.push({ key: `pay-${ms}`, ms, kind: 'payday', title: 'Payday', detail: moved ? `${moved.to < moved.from ? 'Paid early' : 'Paid late'} this time · usually ${fmtDow(parseISOToMs(moved.from))}` : undefined, amount: r.transferIn, savingsMove: r.savingsIn, billsAfter: bills, savingsAfter: savings });
+    const paid = paydayAmountInfo(isoDate(ms), engine.settings);
+    const odd = paid?.oneTime ? paid : null;
+    const detail = moved
+      ? `${moved.to < moved.from ? 'Paid early' : 'Paid late'} this time${odd ? `, ${fmtMoney(odd.amount)}` : ''} · usually ${fmtDow(parseISOToMs(moved.from))}${odd ? `, ${fmtMoney(odd.usual)}` : ''}`
+      : odd ? `${fmtMoney(odd.amount)} this time · usually ${fmtMoney(odd.usual)}` : '';
+    out.push({ key: `pay-${ms}`, ms, kind: 'payday', title: 'Payday', detail: detail || undefined, amount: r.transferIn, savingsMove: r.savingsIn, billsAfter: bills, savingsAfter: savings });
   }
   r.bills.forEach((b, i) => {
     bills = round2(bills - Number(b.amount || 0));

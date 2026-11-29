@@ -58,10 +58,15 @@ export interface PaySchedule {
   customDates: IsoDate[];
   /** Paydays that came on a different day just once (paid early or late); the usual schedule stays. */
   moved?: PaydayMove[];
+  /** Paychecks that came in a different amount just once, by their usual date; paycheckCap stays the usual amount. */
+  amounts?: PaydayAmount[];
 }
 
 /** One payday moved: the usual date and the day the money actually came. */
 export interface PaydayMove { from: IsoDate; to: IsoDate }
+
+/** One paycheck that came in a different amount: its usual date (before any move) and what actually came. */
+export interface PaydayAmount { date: IsoDate; amount: number }
 
 export interface TransferSplit {
   pay2BillsPct: number;
