@@ -33,7 +33,7 @@ Instead of logging each purchase, import your bank's monthly **PDF statement** (
 
 ## Spending trends
 
-Spending › Trends charts what you spent each pay period. Each bar is split into what you logged to your budgets (blue) and what you logged to Unassigned (purple), so the bar's height and the total above it stay the full amount spent. The gold dashed line is your average spent and the purple dashed line your average Unassigned spending, both from the finished pay periods shown (hide one by tapping its bar). The grey marker on each bar is that period's budget, and a dot by the total shows its status: green for the current period, orange at 90% of budget, red when over.
+Spending › Trends charts what you spent each pay period. Each bar is split into what you logged to your budgets (blue) and what you logged to Unassigned (purple), so the bar's height and the total above it stay the full amount spent. The gold dashed line is your average spent and the purple dashed line your average Unassigned spending, each labeled "avg" in its own color, both from the finished pay periods shown (hide one by tapping its bar). The grey marker on each bar is that period's budget, and a dot by the total shows its status: green for the current period, orange at 90% of budget, red when over.
 
 ## See the effect before you save
 

@@ -10,6 +10,7 @@ import { Sheet } from '../components/Sheet';
 import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow } from '../sheets/SpendSheets';
+import { placeAvgLabels, textWidth, type Box } from './chartLabels';
 
 type Range = 'month' | 'last7' | 'custom';
 
@@ -98,37 +99,53 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
   const slot = inner / n;
   const bw = Math.min(46, slot * 0.62);
   const rx = Math.min(8, bw / 3);
+  const plotH = H - top - bottom;
   const scale = Math.max(1, meta.maxSpent, meta.averageSpent, meta.averageUnassigned);
-  const y = (v: number) => top + (H - top - bottom) * (1 - Math.max(0, Math.min(1, v / scale)));
-  const avgY = y(meta.averageSpent);
-  const miscY = y(meta.averageUnassigned);
-  // Average labels sit just above their lines, the total's at the right end and Unassigned's at the left end,
-  // so the two never overlap however close the averages are.
-  const labelY = (lineY: number) => Math.max(10, Math.min(H - bottom - 4, lineY - 5));
+  const y = (v: number) => top + plotH * (1 - Math.max(0, Math.min(1, v / scale)));
   const compact = n >= 5;
+  // Each bar's height is its total; the purple top part is what was logged to Unassigned, the rest (blue) to budgets.
+  const bars = meta.rows.map((r, i) => {
+    const cx = left + slot * i + slot / 2;
+    const v = Math.max(0, r.spent);
+    const h = Math.max(plotH * 0.04, (H - bottom) - y(v));
+    const misc = Math.min(v, Math.max(0, r.unassignedSpent));
+    return { r, cx, v, h, by: H - bottom - h, mh: v > 0 ? h * (misc / v) : 0, st: status(r), val: compact ? fmtMoneyCompact(r.spent) : fmtMoney(r.spent) };
+  });
+
+  // Average labels: both "avg $…" in their line's colour, at the right end, kept clear of the totals and each other.
+  const showAvg = meta.completedCount > 0 && meta.averageSpent > 0;
+  const showMisc = meta.completedCount > 0 && meta.averageUnassigned > 0;
+  const avgY = y(meta.averageSpent), miscY = y(meta.averageUnassigned);
+  const avgText = `avg ${fmtMoneyCompact(meta.averageSpent)}`, miscText = `avg ${fmtMoneyCompact(meta.averageUnassigned)}`;
+  const totals: Box[] = bars.map((b) => {
+    const w = textWidth(`${b.st ? '● ' : ''}${b.val}`, 10.5);
+    return { x1: b.cx - w / 2, x2: b.cx + w / 2, y1: b.by - 14, y2: b.by - 4 };
+  });
+  const labelItems = [...(showAvg ? [{ lineY: avgY, text: avgText }] : []), ...(showMisc ? [{ lineY: miscY, text: miscText }] : [])];
+  const bases = placeAvgLabels(labelItems, totals, W - right, 9, H - bottom - 3);
+  const avgBase = showAvg ? bases[0] : 0;
+  const miscBase = showMisc ? bases[showAvg ? 1 : 0] : 0;
+
   return (
     <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Spending per pay period: budgeted and Unassigned">
+      <defs>
+        {/* A few pixels where purple fades into blue, so the bar reads as one piece. */}
+        <linearGradient id={`${uid}-blend`} x1="0" y1="0" x2="0" y2="1"><stop offset="0" className="blend-from" /><stop offset="1" className="blend-to" /></linearGradient>
+      </defs>
       <line x1={left} x2={W - right} y1={H - bottom} y2={H - bottom} className="axis" />
-      {meta.rows.map((r, i) => {
-        const cx = left + slot * i + slot / 2;
-        const v = Math.max(0, r.spent);
-        const h = Math.max((H - top - bottom) * 0.04, (H - bottom) - y(v));
-        const by = H - bottom - h;
-        // The bar's height is the total; Unassigned spending is the purple top part, the rest is budgeted (blue).
-        const misc = Math.min(v, Math.max(0, r.unassignedSpent));
-        const mh = v > 0 ? h * (misc / v) : 0;
-        const st = status(r);
+      {bars.map(({ r, cx, v, h, by, mh, st }, i) => {
         const clip = `${uid}-bar${i}`;
+        const blend = Math.min(4, mh, h - mh);
         const label = `${fmtRange(r.startMs, r.endMs)}: spent ${fmtMoney(r.spent)} of ${fmtMoney(r.budget)} budgeted, ${fmtMoney(r.unassignedSpent)} of it Unassigned${st === 'bad' ? ', over budget' : st === 'warn' ? ', 90% or more of budget' : ''}`;
         return (
           <g key={r.id} className="bar" role="button" tabIndex={0} aria-label={label} onClick={() => onBar(r)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onBar(r); } }}>
-            <rect x={cx - slot / 2} y={top - 6} width={slot} height={H - top - bottom + 6} fill="transparent" />
+            <rect x={cx - slot / 2} y={top - 6} width={slot} height={plotH + 6} fill="transparent" />
             <clipPath id={clip}><rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} /></clipPath>
             <g className="bar-fill" clipPath={`url(#${clip})`} opacity={r.isComplete || r.isCurrentPeriod ? 1 : 0.55}>
               <rect x={cx - bw / 2} y={by} width={bw} height={h} className={v > 0 ? 'seg-budgeted' : 'seg-empty'} />
               {mh > 0 && <rect x={cx - bw / 2} y={by} width={bw} height={mh} className="seg-unassigned" />}
-              {mh > 0.5 && h - mh > 0.5 && <line x1={cx - bw / 2} x2={cx + bw / 2} y1={by + mh} y2={by + mh} className="seg-gap" />}
+              {blend > 0.5 && <rect x={cx - bw / 2} y={by + mh - blend / 2} width={bw} height={blend} fill={`url(#${uid}-blend)`} />}
             </g>
             <rect x={cx - bw / 2} y={by} width={bw} height={h} rx={rx} className="bar-shape" />
             {r.budget > 0 && <line x1={cx - bw / 2 - 4} x2={cx + bw / 2 + 4} y1={y(r.budget)} y2={y(r.budget)} className="budget-tick" />}
@@ -137,31 +154,18 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
           </g>
         );
       })}
-      {/* Totals go above the average lines (with a halo) so a line crossing one doesn't cut through it. */}
+      {showMisc && <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" aria-hidden="true" />}
+      {showAvg && <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" aria-hidden="true" />}
+      {/* Totals and average labels go above the lines (with a halo) so a line crossing one doesn't cut through it. */}
       <g aria-hidden="true">
-        {meta.rows.map((r, i) => {
-          const cx = left + slot * i + slot / 2;
-          const h = Math.max((H - top - bottom) * 0.04, (H - bottom) - y(Math.max(0, r.spent)));
-          const st = status(r);
-          return (
-            <text key={r.id} x={cx} y={H - bottom - h - 6} textAnchor="middle" className="val">
-              {st && <tspan className={`st ${st}`}>{'\u25CF'} </tspan>}{compact ? fmtMoneyCompact(r.spent) : fmtMoney(r.spent)}
-            </text>
-          );
-        })}
+        {bars.map(({ r, cx, by, st, val }) => (
+          <text key={r.id} x={cx} y={by - 6} textAnchor="middle" className="val">
+            {st && <tspan className={`st ${st}`}>{'●'} </tspan>}{val}
+          </text>
+        ))}
+        {showMisc && <text x={W - right} y={miscBase} textAnchor="end" className="avg-lab misc">{miscText}</text>}
+        {showAvg && <text x={W - right} y={avgBase} textAnchor="end" className="avg-lab">{avgText}</text>}
       </g>
-      {meta.completedCount > 0 && meta.averageUnassigned > 0 && (
-        <g aria-hidden="true">
-          <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" />
-          <text x={left} y={labelY(miscY)} textAnchor="start" className="avg-lab misc">Unassigned avg {fmtMoneyCompact(meta.averageUnassigned)}</text>
-        </g>
-      )}
-      {meta.completedCount > 0 && meta.averageSpent > 0 && (
-        <g aria-hidden="true">
-          <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" />
-          <text x={W - right} y={labelY(avgY)} textAnchor="end" className="avg-lab">avg {fmtMoneyCompact(meta.averageSpent)}</text>
-        </g>
-      )}
     </svg>
   );
 }

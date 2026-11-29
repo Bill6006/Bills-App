@@ -3,6 +3,7 @@ import { makeDefaultData } from '../src/data/defaults';
 import { PlanEngine } from '../src/engine/plan';
 import { graphData } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
+import { overlaps, placeAvgLabels, textWidth, type Box } from '../src/ui/screens/chartLabels';
 
 const TODAY = '2026-11-20';
 
@@ -62,5 +63,35 @@ describe('Trends: Unassigned spending in each bar', () => {
     expect(meta.averageUnassigned).toBe(0);
     expect(meta.rows.every((r) => r.unassignedSpent === 0)).toBe(true);
     expect(meta.averageSpent).toBe(75);
+  });
+});
+
+describe('Trends: average labels stay apart', () => {
+  const H = 210, bottom = 34, right = 334;
+  const place = (items: Array<{ lineY: number; text: string }>, avoid: Box[] = []) => placeAvgLabels(items, avoid, right, 9, H - bottom - 3);
+  const box = (base: number, text: string): Box => ({ x1: right - textWidth(text, 10), x2: right, y1: base - 8, y2: base + 2 });
+
+  it('puts each label just above its line when there is room', () => {
+    expect(place([{ lineY: 80, text: 'avg $510' }, { lineY: 140, text: 'avg $155' }])).toEqual([76, 136]);
+  });
+
+  it('moves the second label below its line when the averages are close, so they never overlap', () => {
+    for (const gap of [0, 2, 5, 9]) {
+      const [a, b] = place([{ lineY: 100, text: 'avg $300' }, { lineY: 100 + gap, text: 'avg $290' }]);
+      expect(overlaps(box(a, 'avg $300'), box(b, 'avg $290'))).toBe(false);
+    }
+  });
+
+  it("steps around a bar's total sitting where a label would go", () => {
+    const total: Box = { x1: right - 30, x2: right, y1: 66, y2: 78 };
+    const [a] = place([{ lineY: 80, text: 'avg $510' }], [total]);
+    expect(a).toBe(91);
+    expect(overlaps(box(a, 'avg $510'), total)).toBe(false);
+  });
+
+  it('stays inside the chart near the top and the axis', () => {
+    const [a, b] = place([{ lineY: 2, text: 'avg $900' }, { lineY: H - bottom, text: 'avg $1' }]);
+    expect(a).toBeGreaterThanOrEqual(9);
+    expect(b).toBeLessThanOrEqual(H - bottom - 3);
   });
 });

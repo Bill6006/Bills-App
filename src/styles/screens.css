@@ -163,11 +163,12 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .bar-chart .avg-line { pointer-events: none; }
 .bar-chart .avg-lab.misc { fill: var(--unassigned); }
-/* Stacked bars: budgeted spending (blue) with Unassigned spending (purple) on top, split by a hairline. */
+/* Stacked bars: budgeted spending (blue) with Unassigned spending (purple) on top, fading into each other over a few pixels. */
 .bar-chart .seg-budgeted { fill: var(--bills); }
 .bar-chart .seg-unassigned { fill: var(--unassigned); }
 .bar-chart .seg-empty { fill: var(--line-2); }
-.bar-chart .seg-gap { stroke: var(--surface); stroke-width: 1.5; }
+.bar-chart .blend-from { stop-color: var(--unassigned); }
+.bar-chart .blend-to { stop-color: var(--bills); }
 .bar-chart .bar-shape { fill: none; stroke: none; }
 /* The pay period's status by its total: current, 90%+ of budget, over. */
 .bar-chart .val .st { font-size: 8px; }
