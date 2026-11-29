@@ -154,17 +154,16 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .bar-chart { width: 100%; height: auto; display: block; overflow: visible; }
 .bar-chart .axis { stroke: var(--line-2); stroke-width: 1; }
 .bar-chart .budget-tick { stroke: var(--text); stroke-width: 2; stroke-linecap: round; opacity: .55; }
-.bar-chart .val { font-family: var(--f-ui); font-size: 10.5px; font-weight: 800; fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.bar-chart .val { font-family: var(--f-ui); font-size: 10.5px; font-weight: 800; fill: var(--text-2); pointer-events: none; }
 .bar-chart .lab { font-family: var(--f-ui); font-size: 9.5px; font-weight: 700; fill: var(--muted); }
 .bar-chart .lab.faint { fill: var(--faint); }
-.bar-chart .avg-line { stroke: var(--brass); stroke-width: 2; stroke-dasharray: 6 4; }
-/* A thin edge above and below each dash in the card's colour, so the line stays clear where it crosses a bar. */
-.bar-chart .avg-case { stroke: var(--surface); stroke-width: 3.6; stroke-dasharray: 6 4; opacity: .9; pointer-events: none; }
+/* Average lines: one plain dashed stroke each, gold for the total and purple for Unassigned. */
+.bar-chart .avg-line { stroke: var(--brass); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
 .bar-chart .avg-line.misc { stroke: var(--unassigned-line); }
-/* A halo in the card's colour keeps the average labels readable where they cross a bar. */
-.bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
-.bar-chart .avg-line { pointer-events: none; }
+.bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); pointer-events: none; }
 .bar-chart .avg-lab.misc { fill: var(--unassigned-line); }
+/* The small patch behind chart labels, in the card's colour. */
+.bar-chart .label-back { fill: var(--surface); pointer-events: none; }
 /* Stacked bars: Unassigned spending (purple) at the bottom curving into budgeted spending (blue) above. Solid colours, no seam. */
 .bar-chart .seg-budgeted { fill: var(--bills); }
 .bar-chart .seg-unassigned { fill: var(--unassigned); }

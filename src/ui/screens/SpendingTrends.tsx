@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmtRange, fmtShort, type MonthKey } from '../../engine/dates';
 import { fmtMoney, fmtMoneyCompact, round2 } from '../../engine/money';
 import { averageBreakdown, graphData, type GraphMeta, type GraphRow } from '../../engine/spending';
@@ -150,20 +150,42 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
           </g>
         );
       })}
-      {/* Each dashed average line has a thin casing in the card's colour, so it stays clear where it crosses a bar. */}
-      {showMisc && <g aria-hidden="true"><line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-case" /><line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" /></g>}
-      {showAvg && <g aria-hidden="true"><line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-case" /><line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" /></g>}
-      {/* Totals and average labels go above the lines (with a halo) so a line crossing one doesn't cut through it. */}
+      {showMisc && <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" aria-hidden="true" />}
+      {showAvg && <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" aria-hidden="true" />}
+      {/* Totals and average labels go above the lines, each on a small card-coloured patch, so a line passing behind doesn't cut through the text. */}
       <g aria-hidden="true">
         {bars.map(({ r, cx, by, st, val }) => (
-          <text key={r.id} x={cx} y={by - 6} textAnchor="middle" className="val">
+          <BackedText key={r.id} x={cx} y={by - 6} anchor="middle" className="val" text={`${st}${val}`}>
             {st && <tspan className={`st ${st}`}>{'●'} </tspan>}{val}
-          </text>
+          </BackedText>
         ))}
-        {showMisc && <text x={W - right} y={miscBase} textAnchor="end" className="avg-lab misc">{miscText}</text>}
-        {showAvg && <text x={W - right} y={avgBase} textAnchor="end" className="avg-lab">{avgText}</text>}
+        {showMisc && <BackedText x={W - right} y={miscBase} anchor="end" className="avg-lab misc" text={miscText} />}
+        {showAvg && <BackedText x={W - right} y={avgBase} anchor="end" className="avg-lab" text={avgText} />}
       </g>
     </svg>
+  );
+}
+
+/** Chart text on a small card-coloured patch sized to the text (measured once drawn, and again when fonts finish loading). */
+function BackedText({ x, y, anchor, className, text, children }: { x: number; y: number; anchor: 'start' | 'middle' | 'end'; className: string; text: string; children?: ReactNode }) {
+  const ref = useRef<SVGTextElement>(null);
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    let live = true;
+    const measure = () => {
+      const el = ref.current;
+      if (!live || !el || typeof el.getBBox !== 'function') return;
+      try { const b = el.getBBox(); setBox(b.width > 0 ? { x: b.x, y: b.y, w: b.width, h: b.height } : null); } catch { setBox(null); }
+    };
+    measure();
+    void document.fonts?.ready.then(measure);
+    return () => { live = false; };
+  }, [x, y, text]);
+  return (
+    <g>
+      {box && <rect className="label-back" x={box.x - 3} y={box.y + 1} width={box.w + 6} height={Math.max(0, box.h - 2)} rx={3} />}
+      <text ref={ref} x={x} y={y} textAnchor={anchor} className={className}>{children ?? text}</text>
+    </g>
   );
 }
 
