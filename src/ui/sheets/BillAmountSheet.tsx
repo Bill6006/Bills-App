@@ -50,9 +50,10 @@ function BillAmountSheet({ billId, ms, onClose }: { billId: string; ms: number; 
     <Sheet title={`Update ${bill.name}`} eyebrow={`Due ${fmtDow(ms)}`} onClose={onClose}
       footer={<>
         {own != null && <button type="button" className="btn ghost" onClick={backToUsual}>Use {fmtMoney(bill.amount)}</button>}
-        <button type="button" className="btn" disabled={!changed} onClick={save}>Save</button>
+        <button type="button" className="btn" disabled={!changed} onClick={save}>{!changed && own != null ? 'Saved' : 'Save'}</button>
       </>}>
-      <Field label={`Amount due ${fmtShort(ms)}`} hint={`Usually ${fmtMoney(bill.amount)}. Only this due date changes; the others and the bill's usual amount stay.`}>
+      <Field label={`Amount due ${fmtShort(ms)}`}
+        hint={`${own != null ? `Set to ${fmtMoney(own)} for this due date; usually` : 'Usually'} ${fmtMoney(bill.amount)}. Only this due date changes; the others and the bill's usual amount stay.`}>
         {(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} autoFocus />}
       </Field>
       {!ok && <p className="sub danger-t">Enter an amount of $0 or more.</p>}

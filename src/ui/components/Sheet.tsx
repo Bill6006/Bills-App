@@ -6,20 +6,57 @@ import { keyboardInset } from './keyboard';
 const SheetCtx = createContext<{ id: number; closing: boolean }>({ id: 0, closing: false });
 
 /** Renders every open sheet; place once at the app root. */
-/** While sheets are open, keep --kb on the page set to the keyboard's height so they sit above it. */
+/**
+ * While sheets are open and the keyboard is up, pin sheets to the keyboard's top edge: the bottom of the visible area
+ * (the visual viewport), measured from the top of the page rather than from the window height, which some phones
+ * report taller than the area sheets are placed in. Re-measured as the keyboard slides in, when focus moves between
+ * fields, and a few times a second while it's up (switching between the letter keyboard and the shorter number pad
+ * doesn't always report a resize). Only a change in the measurement touches the page.
+ */
 function useKeyboardInset(active: boolean) {
   useEffect(() => {
     const vv = window.visualViewport;
     const root = document.documentElement;
-    if (!active || !vv) { root.style.removeProperty('--kb'); return; }
-    const set = () => root.style.setProperty('--kb', `${keyboardInset(window.innerHeight, vv.height, vv.offsetTop)}px`);
+    let last = '';
+    let poll = 0;
+    const clear = () => {
+      last = '';
+      window.clearInterval(poll);
+      poll = 0;
+      root.style.removeProperty('--sheet-bottom');
+      root.style.removeProperty('--sheet-room');
+      root.classList.remove('kb-open');
+    };
+    if (!active || !vv) { clear(); return; }
+    const set = () => {
+      if (keyboardInset(window.innerHeight, vv.height, vv.offsetTop) > 0) {
+        const bottom = Math.round(vv.offsetTop + vv.height), room = Math.round(vv.height);
+        const key = `${bottom}|${room}`;
+        if (key !== last) {
+          last = key;
+          root.style.setProperty('--sheet-bottom', `calc(100% - ${bottom}px)`);
+          root.style.setProperty('--sheet-room', `${room}px`);
+          root.classList.add('kb-open');
+        }
+        if (!poll) poll = window.setInterval(set, 250);
+      } else if (last || poll) clear();
+    };
+    const timers: number[] = [];
+    const settle = () => { set(); for (const ms of [120, 320, 650]) timers.push(window.setTimeout(set, ms)); };
     set();
     vv.addEventListener('resize', set);
     vv.addEventListener('scroll', set);
+    window.addEventListener('resize', set);
+    document.addEventListener('focusin', settle);
+    document.addEventListener('focusout', settle);
     return () => {
       vv.removeEventListener('resize', set);
       vv.removeEventListener('scroll', set);
-      root.style.removeProperty('--kb');
+      window.removeEventListener('resize', set);
+      document.removeEventListener('focusin', settle);
+      document.removeEventListener('focusout', settle);
+      for (const t of timers) window.clearTimeout(t);
+      clear();
     };
   }, [active]);
 }

@@ -311,9 +311,10 @@ button.row:active { background: var(--surface-2); }
 }
 .sheet {
   position: fixed; z-index: 61;
-  /* --kb: the on-screen keyboard's height while it's open (set in Sheet.tsx), so the sheet sits above it. */
-  left: 0; right: 0; bottom: var(--kb, 0px);
-  max-height: calc(100dvh - var(--safe-t) - 24px - var(--kb, 0px));
+  /* While the on-screen keyboard is up, Sheet.tsx pins sheets to its top edge (--sheet-bottom) and limits their height
+     to the visible area (--sheet-room). */
+  left: 0; right: 0; bottom: var(--sheet-bottom, 0px);
+  max-height: calc(var(--sheet-room, 100dvh) - var(--safe-t) - 24px);
   transition: bottom 140ms ease-out, max-height 140ms ease-out;
   display: flex; flex-direction: column;
   background: var(--surface);
@@ -330,6 +331,9 @@ button.row:active { background: var(--surface-2); }
 .sheet-body > *, .page > * { flex-shrink: 0; }
 .sheet-foot { padding: 10px 18px calc(14px + var(--safe-b)); border-top: 1px solid var(--line); display: flex; gap: 10px; flex-shrink: 0; background: var(--surface); }
 .sheet-foot .btn { flex: 1; }
+/* With the keyboard up, the home-bar space under a sheet is covered anyway. */
+:root.kb-open .sheet-foot { padding-bottom: 12px; }
+:root.kb-open .sheet-body { padding-bottom: 14px; }
 .sheet.closing { animation: sheet-down var(--dur-2) var(--ease-in-out) both; }
 .scrim.closing { animation: fade-out var(--dur-2) var(--ease-in-out) both; }
 @media (min-width: 760px) {
