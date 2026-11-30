@@ -9,6 +9,7 @@ import {
 } from './dates';
 import { clampInt, round2 } from './money';
 import type { PaydayAmount, PaydayMove, PaySchedule, RecurringItem, Rule, Settings } from './types';
+import { occurrenceAmount } from './variableBills';
 
 export interface Occ { id: string; name: string; amount: number; debtId?: string }
 export type OccMap = Map<number, Occ[]>;
@@ -181,7 +182,7 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
   const { y, m } = parseMonthKey(monthKey);
   const dim = daysInMonth(y, m);
   const occ: OccMap = new Map();
-  const addOcc = (ms: number, item: Occ) => {
+  const addAt = (ms: number, item: Occ) => {
     if (!Number.isFinite(ms) || ms < start || ms > end) return;
     const list = occ.get(ms);
     if (list) list.push(item); else occ.set(ms, [item]);
@@ -190,17 +191,24 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
   for (const b of items || []) {
     const rule = (b && b.rule ? b.rule : {}) as Rule & Record<string, unknown>;
     const type = String(rule.type || 'monthly_dom');
-    const item: Occ = { id: b.id, name: b.name, amount: Number(b.amount) };
+    const base: Occ = { id: b.id, name: b.name, amount: Number(b.amount) };
     const debtId = (b as RecurringItem & { _debtId?: string })._debtId;
-    if (debtId) item.debtId = debtId;
+    if (debtId) base.debtId = debtId;
+    // A variable bill's due date with its own amount gets that amount; every other one uses the bill's amount.
+    const hasOwn = !!b && b.amountType === 'variable' && !!b.overrides;
+    const addOcc = (ms: number) => {
+      if (!hasOwn) { addAt(ms, base); return; }
+      const own = Number.isFinite(ms) ? occurrenceAmount(b, isoDate(ms)) : undefined;
+      addAt(ms, own == null ? base : { ...base, amount: own });
+    };
 
     if (type === 'monthly_dom') {
-      addOcc(msUTC(y, m, clampInt(rule.dom ?? 1, 1, dim)), item);
+      addOcc(msUTC(y, m, clampInt(rule.dom ?? 1, 1, dim)));
     } else if (type === 'weekly_dow') {
       const target = clampInt(rule.dow ?? 1, 0, 6);
       for (let d = 1; d <= dim; d++) {
         const ms = msUTC(y, m, d);
-        if (toDateObj(ms).dow === target) addOcc(ms, item);
+        if (toDateObj(ms).dow === target) addOcc(ms);
       }
     } else if (type === 'annual_md') {
       const iso = parseAnchorIso(rule);
@@ -208,11 +216,11 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
       const mm = clampInt(Number(iso.slice(5, 7)), 1, 12);
       const dd = clampInt(Number(iso.slice(8, 10)), 1, 31);
       if (mm !== m) continue;
-      addOcc(msUTC(y, m, clampInt(dd, 1, dim)), item);
+      addOcc(msUTC(y, m, clampInt(dd, 1, dim)));
     } else if (type === 'one_time') {
       const iso = parseAnchorIso(rule);
       if (!iso || iso.slice(0, 7) !== monthKey) continue;
-      addOcc(parseISOToMs(iso), item);
+      addOcc(parseISOToMs(iso));
     } else if (type === 'biweekly') {
       const iso = parseAnchorIso(rule);
       if (!iso) continue;
@@ -221,12 +229,12 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
       let cur = first;
       while (cur < start) cur = addDaysMs(cur, 14);
       while (cur <= end) {
-        addOcc(cur, item);
+        addOcc(cur);
         cur = addDaysMs(cur, 14);
       }
     } else if (type === 'perpay') {
       if (b._extraMonth && String(b._extraMonth).length === 7 && monthKey < String(b._extraMonth)) continue;
-      for (const p of getPaydaysForMonth(monthKey, settings)) addOcc(p, item);
+      for (const p of getPaydaysForMonth(monthKey, settings)) addOcc(p);
     }
   }
   return occ;

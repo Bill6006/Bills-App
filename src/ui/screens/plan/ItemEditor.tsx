@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { addMonthsKey, fmtDow, isValidIso, parseISOToMs, toDateObj, type IsoDate } from '../../../engine/dates';
+import { addMonthsKey, fmtDow, fmtShort, isValidIso, parseISOToMs, toDateObj, type IsoDate } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { newId } from '../../../engine/loans';
 import { describeRule, occurrencesForMonth } from '../../../engine/schedule';
@@ -9,7 +9,8 @@ import { useActive, useStore } from '../../../state/store';
 import { Sheet } from '../../components/Sheet';
 import { Note, PAY_METHODS } from '../../components/bits';
 import { DateInput, Field, MoneyInput, NumberInput, TextInput } from '../../components/controls';
-import { IconArrowDown, IconArrowUp, IconTrash } from '../../icons';
+import { IconArrowDown, IconArrowUp, IconClose, IconTrash } from '../../icons';
+import { upcomingOverrides } from '../../../engine/variableBills';
 import { unassignedImpact, withItem } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
 
@@ -103,19 +104,28 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   // Optional, and tapping the selected account again clears it. An account removed in Settings counts as none.
   const accounts = data.prefs.payAccounts.filter(isNamed);
   const [payAccount, setPayAccount] = useState<string | undefined>(item ? payAccountOf(item, accounts)?.id : undefined);
+  // Bills only: fixed (the default, existing bills included) or variable. A variable bill's amount is the default for
+  // each due date; single due dates can have their own amount (set from the bill's details), kept here unless cleared.
+  const [amountType, setAmountType] = useState<'fixed' | 'variable'>(item?.amountType === 'variable' ? 'variable' : 'fixed');
+  const [overrides, setOverrides] = useState<Record<string, number>>(item?.overrides ?? {});
+  const variable = kind === 'bill' && amountType === 'variable';
+  const upcoming = variable ? upcomingOverrides({ ...(item ?? { id: '', name: '', amount: 0, rule }), amountType: 'variable', overrides }, today) : [];
+  const dropped = kind === 'bill' && amountType === 'fixed' ? Object.keys(item?.overrides ?? {}).length : 0;
   const draft: RecurringItem = {
     id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
     ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
     ...(kind === 'bill' && payMethod ? { payMethod } : {}),
     ...(kind === 'bill' && payAccount ? { payAccount } : {}),
+    ...(variable ? { amountType: 'variable' as const, ...(Object.keys(overrides).length ? { overrides } : {}) } : {}),
   };
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
   const impact = useMemo(() => {
     if (!Number.isFinite(amount) || amount < 0) return null;
-    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule)) return null;
+    const sameOwn = JSON.stringify(variable ? overrides : {}) === JSON.stringify(item?.amountType === 'variable' ? item?.overrides ?? {} : {});
+    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule) && sameOwn) return null;
     return unassignedImpact(data, withItem(data, kind, draft), today, { skipBudgetId: kind === 'budget' ? draft.id : undefined });
-  }, [data, today, amount, rule, kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, today, amount, rule, kind, amountType, overrides]); // eslint-disable-line react-hooks/exhaustive-deps
   const valid = name.trim().length > 0 && Number.isFinite(amount) && amount >= 0 && (rule.type === 'perpay' || rule.type === 'monthly_dom' || rule.type === 'weekly_dow' || isValidIso(rule.anchor || ''));
   return (
     <Sheet title={item ? c.edit : c.new} onClose={onClose}
@@ -125,8 +135,29 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
       </>}>
       <div className="fields">
         <Field label={c.name}>{(id) => <TextInput id={id} value={name} onChange={setName} placeholder={c.placeholder} autoFocus={!item} />}</Field>
-        <Field label="Amount">{(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} />}</Field>
+        <Field label={variable ? 'Usual amount' : 'Amount'} hint={variable ? 'Used for each due date unless you update that one from the bill\'s details.' : undefined}>
+          {(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} />}
+        </Field>
       </div>
+      {kind === 'bill' && (
+        <div className="field"><span className="lbl">Amount type</span>
+          <div className="chips" role="radiogroup" aria-label="Amount type">
+            {(['fixed', 'variable'] as const).map((t) => (
+              <button key={t} type="button" role="radio" aria-checked={amountType === t} className={`cp ${amountType === t ? 'on' : ''}`} onClick={() => setAmountType(t)}>{t === 'fixed' ? 'Fixed' : 'Variable'}</button>
+            ))}
+          </div>
+          {variable && upcoming.length > 0 && (
+            <div className="chips">
+              {upcoming.map((o) => (
+                <span key={o.date} className="cp on with-x">{fmtShort(parseISOToMs(o.date))}: {fmtMoney(o.amount)}
+                  <button type="button" aria-label={`Use the usual amount on ${o.date}`} onClick={() => setOverrides((cur) => { const n = { ...cur }; delete n[o.date]; return n; })}><IconClose /></button>
+                </span>
+              ))}
+            </div>
+          )}
+          {dropped > 0 && <p className="sub">Saving as Fixed drops the {dropped} due date{dropped === 1 ? '' : 's'} with {dropped === 1 ? 'its own amount' : 'their own amounts'}.</p>}
+        </div>
+      )}
       {kind === 'bill' && (
         <div className="field"><span className="lbl">Payment method</span>
           <div className="chips" role="radiogroup" aria-label="Payment method">

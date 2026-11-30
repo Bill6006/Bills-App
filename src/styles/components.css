@@ -438,3 +438,7 @@ button.row:active { background: var(--surface-2); }
 .impact-when { white-space: nowrap; }
 .impact-more { display: block; margin-top: 6px; color: var(--muted); }
 .impact-fixes li { margin: 2px 0; }
+
+/* A sheet footer with two full-width buttons, one above the other. */
+.sheet-foot .foot-col { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.sheet-foot .foot-col .btn { width: 100%; flex: 0 0 auto; }

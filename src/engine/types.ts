@@ -26,6 +26,13 @@ export interface RecurringItem {
   payMethod?: PayMethod;
   /** Bills only: the id of the payment account (Prefs.payAccounts) it's paid from. Optional; a label only. */
   payAccount?: string;
+  /** Bills only: 'variable' for a bill whose amount changes (electric, water). Left out means fixed. */
+  amountType?: 'fixed' | 'variable';
+  /**
+   * Variable bills only: the amount of single due dates you updated, by date. `amount` stays the default for the
+   * rest. Used by every calculation through the bill's occurrences.
+   */
+  overrides?: Record<IsoDate, number>;
 }
 
 /** Where a bill is paid from, set up in Settings. Shown as its short form (e.g. "CC") on bills; the plan never reads it. */

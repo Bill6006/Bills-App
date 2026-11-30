@@ -4,7 +4,10 @@ import type { PlanEngine } from '../../engine/plan';
 import { describeRule, paydayAmountInfo, paydayMoveTo } from '../../engine/schedule';
 import { navigate } from '../../app/router';
 import { closeAllSheets, openSheet } from '../../state/sheets';
-import { paydayInfo, type Entry } from '../../state/models';
+import { entriesForDay, paydayInfo, type Entry } from '../../state/models';
+import { useEngine } from '../../state/useEngine';
+import { isVariable } from '../../engine/variableBills';
+import { openBillAmount } from './BillAmountSheet';
 import { Sheet } from '../components/Sheet';
 import { Amount, Money, Note } from '../components/bits';
 import { openWhy } from './WhySheet';
@@ -87,13 +90,32 @@ function EntrySheet({ engine, e, onClose }: { engine: PlanEngine; e: Entry; onCl
       </Sheet>
     );
   }
+  return <BillEntrySheet e={e} onClose={onClose} />;
+}
+
+/**
+ * A bill or loan payment. It reads the payment live, so after you update a variable bill's amount for this due date the
+ * sheet shows the new amount and balance right away.
+ */
+function BillEntrySheet({ e: opened, onClose }: { e: Entry; onClose: () => void }) {
+  const engine = useEngine();
+  const e = entriesForDay(engine, opened.ms).find((x) => x.key === opened.key) ?? opened;
   const bill = engine.data.bills.find((b) => b.id === e.itemId);
   const loan = e.debtId ? engine.data.debts.find((d) => d.id === e.debtId) : undefined;
+  // A variable bill's due date today or later can get its own amount.
+  const canUpdate = !loan && !!bill && isVariable(bill) && isoDate(e.ms) >= engine.today();
   return (
     <Sheet title={e.title} eyebrow={loan ? 'Loan payment' : 'Bill'} onClose={onClose}
       footer={loan
         ? <button type="button" className="btn ghost" onClick={() => go(`/plan/loans/${loan.id}`)}>Open loan</button>
-        : <button type="button" className="btn ghost" onClick={() => go(`/plan/bills/${e.itemId}`)}>Edit bill</button>}>
+        : canUpdate
+          ? (
+            <div className="foot-col">
+              <button type="button" className="btn" onClick={() => openBillAmount(bill!.id, e.ms)}>Update this bill amount</button>
+              <button type="button" className="btn ghost" onClick={() => go(`/plan/bills/${e.itemId}`)}>Edit bill</button>
+            </div>
+          )
+          : <button type="button" className="btn ghost" onClick={() => go(`/plan/bills/${e.itemId}`)}>Edit bill</button>}>
       <Money value={-e.amount} size="lg" />
       <dl className="kv">
         <dt>Due</dt><dd>{fmtDow(e.ms)}</dd>

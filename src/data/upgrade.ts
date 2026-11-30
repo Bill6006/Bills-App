@@ -2,6 +2,7 @@
 import { isMonthKey, type IsoDate } from '../engine/dates';
 import { isPayMethod, PAY_ACCOUNT_SHORT_MAX, type AppData, type DebtPayment, type PayAccount } from '../engine/types';
 import { DEFAULT_PAY, DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
+import { cleanVariable } from '../engine/variableBills';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -48,9 +49,11 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     autoPaidThrough: typeof d.autoPaidThrough === 'string' && d.autoPaidThrough ? d.autoPaidThrough : today,
     interestStartDate: d.interestStartDate || '',
   }));
-  // A bill's payment method stays only if it's one the app knows; its payment account only if it's an id.
-  const bills = arr<AppData['bills'][number]>(r.bills).map((b) => {
-    if (!isObj(b)) return b;
+  // A bill's payment method stays only if it's one the app knows; its payment account only if it's an id; its amount
+  // type and one-time amounts only when they make sense.
+  const bills = arr<AppData['bills'][number]>(r.bills).map((raw) => {
+    if (!isObj(raw)) return raw;
+    const b = cleanVariable(raw);
     const badMethod = 'payMethod' in b && !isPayMethod(b.payMethod);
     const badAccount = 'payAccount' in b && !(typeof b.payAccount === 'string' && b.payAccount);
     if (!badMethod && !badAccount) return b;
