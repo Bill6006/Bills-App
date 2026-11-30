@@ -159,9 +159,11 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .bar-chart .lab.faint { fill: var(--faint); }
 /* Average lines: one plain dashed stroke each, gold for the total and purple for Unassigned. */
 .bar-chart .avg-line { stroke: var(--brass); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
-.bar-chart .avg-line.misc { stroke: var(--unassigned-line); }
 .bar-chart .avg-lab { font-family: var(--f-ui); font-size: 10px; font-weight: 800; fill: var(--brass); pointer-events: none; }
-.bar-chart .avg-lab.misc { fill: var(--unassigned-line); }
+/* Each bar's Unassigned amount, just above its purple part: small, semibold, dark purple. In light mode the blue is
+   dark, so a light patch sits behind it; in dark mode there's none. */
+.bar-chart .misc-val { font-family: var(--f-ui); font-size: 9.5px; font-weight: 650; fill: #30234E; pointer-events: none; }
+.bar-chart .misc-back { fill: var(--misc-label-back); pointer-events: none; }
 /* The small patch behind chart labels, in the card's colour. */
 .bar-chart .label-back { fill: var(--surface); pointer-events: none; }
 /* Stacked bars: Unassigned spending (purple) at the bottom curving into budgeted spending (blue) above. Solid colours, no seam. */

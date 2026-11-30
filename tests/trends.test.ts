@@ -3,7 +3,7 @@ import { makeDefaultData } from '../src/data/defaults';
 import { PlanEngine } from '../src/engine/plan';
 import { graphData, monthSpendingLimit, periodForDate, periodSpendingLimit, periodsEndingInMonth, snapshotForRange, spendingMoneyForPeriod } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
-import { overlaps, placeAvgLabels, textWidth, type Box } from '../src/ui/screens/chartLabels';
+import { overlaps, placeAvgLabels, placeInBarLabel, textWidth, type Box } from '../src/ui/screens/chartLabels';
 import { periodBalance, periodStatus, scopeRange, spendTotals } from '../src/state/spendingModels';
 import { currentPeriod } from '../src/state/models';
 import { paydayInfo } from '../src/state/models';
@@ -233,5 +233,36 @@ describe('Left to spend uses the real spending money everywhere', () => {
     const month = scopeRange(e, { kind: 'month', mk: '2026-11' });
     expect(month.totals.limit).toBe(month.snapshot.totals.budget);
     expect(month.totals.overBudgeted).toBe(0);
+  });
+});
+
+describe('Trends: the Unassigned amount on each bar', () => {
+  // A bar from y=40 to y=176 (bigger y is lower), its purple bottom part starting at y=120.
+  const bar = { barTop: 40, barBottom: 176, splitY: 120, textW: 22, barW: 29, size: 9.5 };
+
+  it('sits just above the purple part', () => {
+    const base = placeInBarLabel({ ...bar, lines: [] })!;
+    expect(base).toBeLessThan(bar.splitY);
+    expect(base).toBeGreaterThan(bar.splitY - 6);
+  });
+
+  it('steps up past a limit marker or the average line in the way', () => {
+    const plain = placeInBarLabel({ ...bar, lines: [] })!;
+    const moved = placeInBarLabel({ ...bar, lines: [plain - 3] })!;
+    expect(moved).toBeLessThan(plain - 3 - 1.5 - 2);
+    // Clear of the line: the text spans [base - 7.4, base + 2].
+    expect(moved + 2 + 1.5).toBeLessThanOrEqual(plain - 3);
+  });
+
+  it('goes just inside the purple part when the blue part is too short', () => {
+    const base = placeInBarLabel({ ...bar, barTop: 112, lines: [] })!;
+    expect(base).toBeGreaterThan(bar.splitY);
+    expect(base + 2).toBeLessThanOrEqual(bar.barBottom - 1.5);
+  });
+
+  it("is left off when it can't fit cleanly: too short, too narrow, or boxed in by lines", () => {
+    expect(placeInBarLabel({ ...bar, barTop: 160, splitY: 165, lines: [] })).toBeNull();
+    expect(placeInBarLabel({ ...bar, textW: 28, lines: [] })).toBeNull();
+    expect(placeInBarLabel({ ...bar, barTop: 100, lines: [104, 110, 116, 125, 131] })).toBeNull();
   });
 });

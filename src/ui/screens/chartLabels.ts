@@ -20,3 +20,23 @@ export function placeAvgLabels(items: Array<{ lineY: number; text: string }>, av
     return base;
   });
 }
+
+/**
+ * Baseline for a small label on a stacked bar, sitting just above the bar's bottom part (which ends at `splitY`), or
+ * null when it can't fit cleanly. It must stay inside the bar, clear of the given horizontal lines (limit markers,
+ * average lines) and fit the bar's width. Tries just above the split, a little higher, then just inside the top of
+ * the bottom part.
+ */
+export function placeInBarLabel(o: { barTop: number; barBottom: number; splitY: number; lines: number[]; textW: number; barW: number; size?: number }): number | null {
+  const size = o.size ?? 9.5;
+  if (o.textW > o.barW - 4) return null;
+  const ascent = size * 0.78, descent = 2;
+  const fits = (base: number) => {
+    const y1 = base - ascent, y2 = base + descent;
+    if (y1 < o.barTop + 2 || y2 > o.barBottom - 1.5) return false;
+    return !o.lines.some((ly) => ly > y1 - 1.5 && ly < y2 + 1.5);
+  };
+  const above = o.splitY - descent - 1.5;
+  const inside = o.splitY + ascent + 2;
+  return [above, above - 6, above - 12, inside].find(fits) ?? null;
+}

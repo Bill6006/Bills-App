@@ -10,7 +10,7 @@ import { Sheet } from '../components/Sheet';
 import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow } from '../sheets/SpendSheets';
-import { placeAvgLabels, textWidth, type Box } from './chartLabels';
+import { placeAvgLabels, placeInBarLabel, textWidth, type Box } from './chartLabels';
 import { IconChevronDown } from '../icons';
 
 type Range = 'month' | 'last7' | 'custom';
@@ -103,7 +103,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
   const bw = Math.min(46, slot * 0.62);
   const rx = Math.min(8, bw / 3);
   // Tall enough for the highest bar, spending limit or average.
-  const scale = Math.max(1, ...meta.rows.map((r) => r.spent), ...meta.rows.map((r) => r.limit), meta.averageSpent, meta.averageUnassigned);
+  const scale = Math.max(1, ...meta.rows.map((r) => r.spent), ...meta.rows.map((r) => r.limit), meta.averageSpent);
   const y = (v: number) => top + plotH * (1 - Math.max(0, Math.min(1, v / scale)));
   // Each bar's height is its total: what was logged to Unassigned is the purple bottom part, the rest (blue) went to budgets.
   const bars = meta.rows.map((r, i) => {
@@ -114,19 +114,35 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
     return { r, cx, v, h, by: H - bottom - h, mh: v > 0 ? h * (misc / v) : 0, st: status(r), val: compact ? fmtMoneyCompact(r.spent) : fmtMoney(r.spent) };
   });
 
-  // Average labels: both "avg $…" in their line's colour, at the right end, kept clear of the totals and each other.
   const showAvg = meta.completedCount > 0 && meta.averageSpent > 0;
-  const showMisc = meta.completedCount > 0 && meta.averageUnassigned > 0;
-  const avgY = y(meta.averageSpent), miscY = y(meta.averageUnassigned);
-  const avgText = `avg ${fmtMoneyCompact(meta.averageSpent)}`, miscText = `avg ${fmtMoneyCompact(meta.averageUnassigned)}`;
+  const avgY = y(meta.averageSpent);
+  const avgText = `avg ${fmtMoneyCompact(meta.averageSpent)}`;
+
+  // Each bar's Unassigned amount, just above its purple part (or just inside it when the blue part is too short),
+  // kept clear of the limit marker and the average line; left off when it's $0 or can't fit cleanly.
+  const MISC_FS = 9.5;
+  const miscLabels = bars.map((b) => {
+    const amt = round2(Math.max(0, b.r.unassignedSpent));
+    if (amt < 0.005 || b.mh <= 0) return null;
+    // Whole dollars on narrow bars ("$42"), cents when there's room ("$41.75").
+    const whole = amt >= 1000 ? fmtMoneyCompact(amt) : amt >= 1 ? `$${Math.round(amt)}` : `$${amt.toFixed(2)}`;
+    let text = compact ? whole : fmtMoney(amt);
+    if (!compact && textWidth(text, MISC_FS) > bw - 4) text = whole;
+    const w = textWidth(text, MISC_FS);
+    const base = placeInBarLabel({
+      barTop: b.by, barBottom: b.by + b.h, splitY: b.by + b.h - b.mh, textW: w, barW: bw, size: MISC_FS,
+      lines: [...(b.r.limit > 0 ? [y(b.r.limit)] : []), ...(showAvg ? [avgY] : [])],
+    });
+    return base == null ? null : { id: b.r.id, cx: b.cx, base, text, w };
+  });
+
+  // The average label: at the right end, kept clear of the totals and the Unassigned amounts.
   const totals: Box[] = bars.map((b) => {
-    const w = textWidth(`${b.st ? '● ' : ''}${b.val}`, 10.5);
+    const w = textWidth(`${b.st ? '\u25CF ' : ''}${b.val}`, 10.5);
     return { x1: b.cx - w / 2, x2: b.cx + w / 2, y1: b.by - 14, y2: b.by - 4 };
   });
-  const labelItems = [...(showAvg ? [{ lineY: avgY, text: avgText }] : []), ...(showMisc ? [{ lineY: miscY, text: miscText }] : [])];
-  const bases = placeAvgLabels(labelItems, totals, W - right, 9, H - bottom - 3);
-  const avgBase = showAvg ? bases[0] : 0;
-  const miscBase = showMisc ? bases[showAvg ? 1 : 0] : 0;
+  const miscBoxes: Box[] = miscLabels.filter(Boolean).map((m) => ({ x1: m!.cx - m!.w / 2 - 2, x2: m!.cx + m!.w / 2 + 2, y1: m!.base - 8, y2: m!.base + 2 }));
+  const avgBase = showAvg ? placeAvgLabels([{ lineY: avgY, text: avgText }], [...totals, ...miscBoxes], W - right, 9, H - bottom - 3)[0] : 0;
 
   return (
     <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Spending per pay period: budgeted and Unassigned">
@@ -153,7 +169,6 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
           </g>
         );
       })}
-      {showMisc && <line x1={left} x2={W - right} y1={miscY} y2={miscY} className="avg-line misc" aria-hidden="true" />}
       {showAvg && <line x1={left} x2={W - right} y1={avgY} y2={avgY} className="avg-line" aria-hidden="true" />}
       {/* Totals and average labels go above the lines, each on a small card-coloured patch, so a line passing behind doesn't cut through the text. */}
       <g aria-hidden="true">
@@ -162,7 +177,12 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
             {st && <tspan className={`st ${st}`}>{'●'} </tspan>}{val}
           </BackedText>
         ))}
-        {showMisc && <BackedText x={W - right} y={miscBase} anchor="end" className="avg-lab misc" text={miscText} />}
+        {miscLabels.map((m) => m && (
+          <g key={`u-${m.id}`}>
+            <rect className="misc-back" x={m.cx - m.w / 2 - 2.5} y={m.base - 8} width={m.w + 5} height={10.5} rx={3} />
+            <text x={m.cx} y={m.base} textAnchor="middle" className="misc-val">{m.text}</text>
+          </g>
+        ))}
         {showAvg && <BackedText x={W - right} y={avgBase} anchor="end" className="avg-lab" text={avgText} />}
       </g>
     </svg>
