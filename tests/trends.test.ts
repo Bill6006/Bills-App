@@ -3,7 +3,7 @@ import { makeDefaultData } from '../src/data/defaults';
 import { PlanEngine } from '../src/engine/plan';
 import { graphData, monthSpendingLimit, periodForDate, periodSpendingLimit, periodsEndingInMonth, snapshotForRange, spendingMoneyForPeriod } from '../src/engine/spending';
 import { ALL_FIXES, MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
-import { overlaps, placeAvgLabels, placeInBarLabel, textWidth, type Box } from '../src/ui/screens/chartLabels';
+import { overlaps, placeAvgLabels, placeInBarLabel, showsUnassignedLabel, textWidth, type Box } from '../src/ui/screens/chartLabels';
 import { periodBalance, periodStatus, scopeRange, spendTotals } from '../src/state/spendingModels';
 import { currentPeriod } from '../src/state/models';
 import { paydayInfo } from '../src/state/models';
@@ -264,5 +264,35 @@ describe('Trends: the Unassigned amount on each bar', () => {
     expect(placeInBarLabel({ ...bar, barTop: 160, splitY: 165, lines: [] })).toBeNull();
     expect(placeInBarLabel({ ...bar, textW: 28, lines: [] })).toBeNull();
     expect(placeInBarLabel({ ...bar, barTop: 100, lines: [104, 110, 116, 125, 131] })).toBeNull();
+  });
+});
+
+describe('Trends: adaptive placement of the Unassigned amount', () => {
+  it('has no label at $0 or when the whole bar is Unassigned (the total already says it)', () => {
+    expect(showsUnassignedLabel(0, 120)).toBe(false);
+    expect(showsUnassignedLabel(120, 120)).toBe(false);
+    expect(showsUnassignedLabel(130, 120)).toBe(false);
+    expect(showsUnassignedLabel(40, 120)).toBe(true);
+  });
+
+  it("moves inside the purple part when the bar's rounded top leaves the blue part too narrow", () => {
+    // Blue part only 14 units tall, right under the bar's rounded top (radius 8): a 24-wide label won't fit there.
+    const o = { barTop: 100, barBottom: 176, splitY: 114, lines: [], textW: 24, barW: 29, size: 9.5 };
+    const square = placeInBarLabel({ ...o })!;
+    expect(square).toBeLessThan(114);
+    const rounded = placeInBarLabel({ ...o, barRadius: 8 })!;
+    expect(rounded).toBeGreaterThan(114);
+  });
+
+  it("drops a little lower inside the purple part to clear its rounded top corners", () => {
+    const o = { barTop: 110, barBottom: 176, splitY: 116, lines: [], textW: 24, barW: 29, size: 9.5, barRadius: 8 };
+    const inside = 116 + 1.5 + 9.5 * 0.78;
+    expect(placeInBarLabel({ ...o, splitRadius: 0 })).toBeCloseTo(inside, 5);
+    expect(placeInBarLabel({ ...o, splitRadius: 5 })).toBeCloseTo(inside + 3, 5);
+  });
+
+  it('never reaches into the rounded bottom of a short bar', () => {
+    // A short bar: the purple part is 12 units tall and sits in the rounded bottom; a wide label can't fit cleanly.
+    expect(placeInBarLabel({ barTop: 150, barBottom: 176, splitY: 164, lines: [], textW: 24, barW: 29, size: 9.5, barRadius: 8, splitRadius: 5 })).toBeNull();
   });
 });

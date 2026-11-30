@@ -10,7 +10,7 @@ import { Sheet } from '../components/Sheet';
 import { Amount, Chip } from '../components/bits';
 import { Segmented } from '../components/controls';
 import { LogRow } from '../sheets/SpendSheets';
-import { placeAvgLabels, placeInBarLabel, textWidth, type Box } from './chartLabels';
+import { placeAvgLabels, placeInBarLabel, showsUnassignedLabel, textWidth, type Box } from './chartLabels';
 import { IconChevronDown } from '../icons';
 
 type Range = 'month' | 'last7' | 'custom';
@@ -118,12 +118,13 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
   const avgY = y(meta.averageSpent);
   const avgText = `avg ${fmtMoneyCompact(meta.averageSpent)}`;
 
-  // Each bar's Unassigned amount, just above its purple part (or just inside it when the blue part is too short),
-  // kept clear of the limit marker and the average line; left off when it's $0 or can't fit cleanly.
+  // Each bar's Unassigned amount, just above its purple part (or just inside it near its upper edge when the blue part
+  // has no room), kept clear of the limit marker, the average line and the rounded corners. Left off when it's $0, when
+  // the whole bar is Unassigned (the total already says it), or when it can't fit cleanly.
   const MISC_FS = 9.5;
   const miscLabels = bars.map((b) => {
     const amt = round2(Math.max(0, b.r.unassignedSpent));
-    if (amt < 0.005 || b.mh <= 0) return null;
+    if (!showsUnassignedLabel(amt, round2(b.r.spent)) || b.mh <= 0 || b.mh >= b.h - 0.01) return null;
     // Whole dollars on narrow bars ("$42"), cents when there's room ("$41.75").
     const whole = amt >= 1000 ? fmtMoneyCompact(amt) : amt >= 1 ? `$${Math.round(amt)}` : `$${amt.toFixed(2)}`;
     let text = compact ? whole : fmtMoney(amt);
@@ -131,6 +132,7 @@ function BarChart({ meta, onBar }: { meta: GraphMeta; onBar: (r: GraphRow) => vo
     const w = textWidth(text, MISC_FS);
     const base = placeInBarLabel({
       barTop: b.by, barBottom: b.by + b.h, splitY: b.by + b.h - b.mh, textW: w, barW: bw, size: MISC_FS,
+      barRadius: rx, splitRadius: Math.min(5, bw / 5, b.mh / 2),
       lines: [...(b.r.limit > 0 ? [y(b.r.limit)] : []), ...(showAvg ? [avgY] : [])],
     });
     return base == null ? null : { id: b.r.id, cx: b.cx, base, text, w };
