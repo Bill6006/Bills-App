@@ -61,7 +61,11 @@ export function Spending({ sub }: { sub?: string }) {
       <header className="page-head">
         <div className="titles">
           <div className="eyebrow">{range.title}{isCurrent ? ' · now' : ''}</div>
-          <h1 className="page-title">Spending</h1>
+          {/* Back to now sits by the title on every tab; it changes only the time frame (not the tab, span or search). */}
+          <div className="title-row">
+            <h1 className="page-title">Spending</h1>
+            {!isCurrent && <button type="button" className="btn ghost sm back-now" onClick={goNow}>Back to now</button>}
+          </div>
         </div>
         <div className="page-actions">
           <button type="button" className="icon-btn" aria-label={kind === 'period' ? 'Previous pay period' : 'Previous month'} onClick={() => shift(-1)}><IconChevronLeft /></button>
@@ -72,7 +76,6 @@ export function Spending({ sub }: { sub?: string }) {
       <div className="spend-controls">
         <Segmented label="Show" value={view} onChange={setView} options={[{ value: 'budgets', label: 'Budgets' }, { value: 'history', label: 'History' }, { value: 'trends', label: 'Trends' }]} />
         {view === 'budgets' && <Segmented size="sm" label="Time span" value={kind} onChange={setKind} options={[{ value: 'period', label: 'Pay period' }, { value: 'month', label: 'Month' }]} />}
-        {!isCurrent && view === 'budgets' && <button type="button" className="btn ghost sm" onClick={goNow}>Back to now</button>}
       </div>
 
       {reviewCount > 0 && (

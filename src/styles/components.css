@@ -6,6 +6,10 @@
 
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px 2px; }
 .page-head .titles { min-width: 0; }
+/* A title with a small button beside it (Spending's Back to now): the button is no taller than the title line, so the
+   header keeps its height. */
+.page-head .title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.page-head .btn.back-now { height: 28px; padding: 0 10px; border-radius: 10px; color: var(--brass); white-space: nowrap; flex-shrink: 0; }
 .page-title { font-size: 26px; font-weight: 800; letter-spacing: -.015em; line-height: 1.1; }
 .page-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 
