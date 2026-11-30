@@ -311,8 +311,10 @@ button.row:active { background: var(--surface-2); }
 }
 .sheet {
   position: fixed; z-index: 61;
-  left: 0; right: 0; bottom: 0;
-  max-height: calc(100dvh - var(--safe-t) - 24px);
+  /* --kb: the on-screen keyboard's height while it's open (set in Sheet.tsx), so the sheet sits above it. */
+  left: 0; right: 0; bottom: var(--kb, 0px);
+  max-height: calc(100dvh - var(--safe-t) - 24px - var(--kb, 0px));
+  transition: bottom 140ms ease-out, max-height 140ms ease-out;
   display: flex; flex-direction: column;
   background: var(--surface);
   border-radius: 28px 28px 0 0;

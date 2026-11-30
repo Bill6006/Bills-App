@@ -1,12 +1,32 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { closeSheet, useSheets } from '../../state/sheets';
 import { IconClose } from '../icons';
+import { keyboardInset } from './keyboard';
 
 const SheetCtx = createContext<{ id: number; closing: boolean }>({ id: 0, closing: false });
 
 /** Renders every open sheet; place once at the app root. */
+/** While sheets are open, keep --kb on the page set to the keyboard's height so they sit above it. */
+function useKeyboardInset(active: boolean) {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const root = document.documentElement;
+    if (!active || !vv) { root.style.removeProperty('--kb'); return; }
+    const set = () => root.style.setProperty('--kb', `${keyboardInset(window.innerHeight, vv.height, vv.offsetTop)}px`);
+    set();
+    vv.addEventListener('resize', set);
+    vv.addEventListener('scroll', set);
+    return () => {
+      vv.removeEventListener('resize', set);
+      vv.removeEventListener('scroll', set);
+      root.style.removeProperty('--kb');
+    };
+  }, [active]);
+}
+
 export function SheetHost() {
   const stack = useSheets((s) => s.stack);
+  useKeyboardInset(stack.length > 0);
   return (
     <>
       {stack.map((e) => (
