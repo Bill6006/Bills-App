@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { makeDefaultData } from '../src/data/defaults';
-import { applyImport, billChoices, fileTxn, linkTxn, markAsBill, namedBill, planImport, reviewAgain, reviewTxns, skipTxn, txnIds } from '../src/engine/bank/importer';
+import { applyImport, billChoices, fileTxn, linkTxn, markAsBill, namedBill, overridePlanItem, planImport, reviewAgain, reviewTxns, setRule, skipTxn, txnIds } from '../src/engine/bank/importer';
+import { amountRuleFor, removeAmountRule, saveAmountRule, validAmountRules } from '../src/engine/bank/amountRules';
+import { upgradeData } from '../src/data/upgrade';
 import { buildModel, predict } from '../src/engine/bank/learn';
 import { describeMerchant } from '../src/engine/bank/merchant';
 import { parseAmountCell, parseDateCell, parseStatement } from '../src/engine/bank/statement';
-import { MISC_ID, type AppData, type SpendEntry } from '../src/engine/types';
+import { MISC_ID, type AmountRule, type AppData, type SpendEntry } from '../src/engine/types';
 
 const TODAY = '2026-11-06';
 
@@ -419,5 +421,103 @@ describe('bills in an import', () => {
     const items = doImport(d, csv(['11/13/2026,AMAZON PRIME*X1Y2Z3 AMZN.COM/BILL WAUS,-15.49', '11/02/2026,AMAZON.COM*ZZ98YY76X AMZN.COM/BILL WAUS,-15.99'])).plan.items;
     expect(items.find((i) => /PRIME/.test(i.txn.description))!.txn.how).toBe('bill:Membership');
     expect(items.find((i) => /ZZ98YY76X/.test(i.txn.description))!.txn.how).not.toMatch(/^bill/);
+  });
+});
+
+describe('amount rules', () => {
+  const gasRule = (over: Partial<AmountRule> = {}): AmountRule => ({ id: 'r1', kind: 'gas', name: 'Gas stations', threshold: 20, under: 'ff', over: 'gas', ...over });
+  const by = (plan: ReturnType<typeof planImport>, re: RegExp) => plan.items.find((i) => re.test(i.txn.description))!;
+  const plan = (d: AppData) => planImport(d, parseStatement(CHASE_CHECKING, d.bank.profiles), TODAY);
+
+  it('files gas station purchases by amount, ahead of what the app learned', () => {
+    const d = sampleData();
+    d.bank.amountRules = [gasRule()];
+    const p = plan(d);
+    expect(by(p, /^SHELL OIL/)).toMatchObject({ action: 'log', extraId: 'gas', txn: { how: 'amount' } });
+    // Learned as Groceries, but the rule says under $20 is Fast Food.
+    expect(by(p, /SQ \*SHELL/)).toMatchObject({ action: 'log', extraId: 'ff', txn: { how: 'amount' } });
+    expect(by(p, /SQ \*SHELL/).amountRule).toMatchObject({ side: 'under', extraId: 'ff' });
+    // Was "needs a look"; the rule settles it.
+    expect(by(p, /RACETRAC/)).toMatchObject({ action: 'log', extraId: 'ff' });
+    // Other kinds of store are untouched.
+    expect(by(p, /TACO BELL/)).toMatchObject({ action: 'log', extraId: 'ff', txn: { how: 'auto' } });
+    expect(by(p, /WAL-MART/)).toMatchObject({ action: 'log', extraId: 'groc', txn: { how: 'auto' } });
+  });
+
+  it('counts exactly the threshold as "or more"', () => {
+    const hit = amountRuleFor([gasRule()], { key: 'shell', kind: 'gas' }, -20, () => true);
+    expect(hit).toMatchObject({ side: 'over', extraId: 'gas' });
+    expect(amountRuleFor([gasRule()], { key: 'shell', kind: 'gas' }, -19.99, () => true)).toMatchObject({ side: 'under', extraId: 'ff' });
+  });
+
+  it("uses a store's own rule before its kind's, and falls through a side it leaves out", () => {
+    const d = sampleData();
+    d.bank.amountRules = [gasRule(), { id: 'r2', key: 'racetrac', name: 'RaceTrac', threshold: 15, under: 'tithe' }];
+    const p = plan(d);
+    expect(by(p, /RACETRAC/)).toMatchObject({ action: 'log', extraId: 'tithe' });
+    expect(by(p, /^SHELL OIL/).extraId).toBe('gas');
+    // Only the $20-or-more side set: a snack is decided the usual way (learned: Groceries).
+    d.bank.amountRules = [gasRule({ under: undefined })];
+    expect(by(plan(d), /SQ \*SHELL/)).toMatchObject({ action: 'log', extraId: 'groc', txn: { how: 'auto' } });
+  });
+
+  it("comes before a store's always-file setting, but a skipped store stays skipped and always-ask still asks", () => {
+    const d = sampleData();
+    d.bank.amountRules = [gasRule()];
+    setRule(d, 'shell', 'Shell', 'budget', 'groc');
+    expect(by(plan(d), /^SHELL OIL/)).toMatchObject({ action: 'log', extraId: 'gas' });
+    setRule(d, 'shell', 'Shell', 'ask');
+    const asked = by(plan(d), /^SHELL OIL/);
+    expect(asked.action).toBe('review');
+    expect(asked.txn.suggest?.[0]).toEqual({ extraId: 'gas', p: 1 });
+    setRule(d, 'shell', 'Shell', 'skip');
+    expect(by(plan(d), /^SHELL OIL/).action).toBe('skip');
+  });
+
+  it("ignores a side whose budget was deleted, and broken saved rules", () => {
+    const d = sampleData();
+    d.bank.amountRules = [gasRule({ under: 'gone' }), { id: 'bad', name: 'x', threshold: 0, under: 'ff' } as AmountRule];
+    expect(validAmountRules(d.bank.amountRules).map((r) => r.id)).toEqual(['r1']);
+    expect(by(plan(d), /SQ \*SHELL/)).toMatchObject({ extraId: 'groc', txn: { how: 'auto' } });
+  });
+
+  it("doesn't touch anything already imported or logged", () => {
+    const d = sampleData();
+    doImport(d, CHASE_CHECKING);
+    const before = JSON.stringify({ txns: d.bank.txns, logs: d.spendEntries });
+    saveAmountRule(d.bank, gasRule());
+    const again = plan(d);
+    expect(again.items).toHaveLength(0);
+    expect(again.alreadyImported).toBeGreaterThan(0);
+    expect(JSON.stringify({ txns: d.bank.txns, logs: d.spendEntries })).toBe(before);
+  });
+
+  it('lets you change one purchase in the preview without changing the rule', () => {
+    const d = sampleData();
+    saveAmountRule(d.bank, gasRule());
+    const rulesBefore = JSON.stringify(d.bank.amountRules);
+    let p = plan(d);
+    const snack = by(p, /SQ \*SHELL/);
+    p = overridePlanItem(p, snack.txn.id, 'groc');
+    expect(by(p, /SQ \*SHELL/)).toMatchObject({ action: 'log', extraId: 'groc', txn: { how: 'you' } });
+    p = overridePlanItem(p, by(p, /RACETRAC/).txn.id, 'review');
+    expect(by(p, /RACETRAC/)).toMatchObject({ action: 'review', txn: { status: 'review' } });
+    applyImport(d, p, '2026-11-06T12:00:00Z');
+    expect(d.spendEntries.find((e) => e.bankTxnId === snack.txn.id)?.extraId).toBe('groc');
+    // Picking from To review doesn't change it either.
+    const racetrac = reviewTxns(d).find((t) => /RACETRAC/.test(t.description))!;
+    fileTxn(d, racetrac.id, [{ extraId: 'tithe', amount: 11.5 }], '2026-11-06T12:00:00Z');
+    expect(JSON.stringify(d.bank.amountRules)).toBe(rulesBefore);
+  });
+
+  it('keeps one rule per store or kind, and survives saving and loading', () => {
+    const d = sampleData();
+    saveAmountRule(d.bank, gasRule());
+    saveAmountRule(d.bank, gasRule({ id: 'r9', threshold: 25 }));
+    expect(d.bank.amountRules).toEqual([{ id: 'r9', kind: 'gas', name: 'Gas stations', threshold: 25, under: 'ff', over: 'gas' }]);
+    const back = upgradeData(JSON.parse(JSON.stringify(d)), TODAY);
+    expect(back.bank.amountRules).toEqual(d.bank.amountRules);
+    removeAmountRule(back.bank, 'r9');
+    expect(back.bank.amountRules).toEqual([]);
   });
 });

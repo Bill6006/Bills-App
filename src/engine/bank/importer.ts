@@ -15,6 +15,7 @@ import { newId } from '../loans';
 import { round2 } from '../money';
 import { occurrencesForRange } from '../schedule';
 import { MISC_ID, type AppData, type BankTxn, type RecurringItem, type SpendEntry } from '../types';
+import { amountRuleFor, type AmountHit } from './amountRules';
 import { buildModel, predict, type Model, type Prediction } from './learn';
 import { billPhrase, describeMerchant, GENERAL_STORES, nameWords, plainWords, sameStore, type MerchantInfo, type MerchantKind } from './merchant';
 import type { ParsedStatement, RawTxn } from './statement';
@@ -29,6 +30,10 @@ export interface PlanItem {
   matchEntryId?: string;
   refund: boolean;
   prediction?: Prediction;
+  /** The amount rule that covers this purchase, when one does (it files it unless something needs a look). */
+  amountRule?: AmountHit;
+  /** You changed this purchase in the preview. */
+  overridden?: boolean;
 }
 export interface ImportPlan {
   items: PlanItem[];
@@ -186,7 +191,16 @@ function classify(ctx: Ctx, id: string, t: RawTxn): PlanItem {
     return { txn: { ...txn, status: 'logged', how: 'matched' }, action: 'match', matchEntryId: sure.id, refund };
   }
   const prediction = predict(ctx.model, m, Math.abs(t.flow), t.bankCategory);
-  const withSuggest = { ...txn, suggest: prediction.suggestions.map((s) => ({ extraId: s.extraId, p: round2(s.p) })), maybeSameAs: maybe?.id, ...(billGuess ? { billGuess } : {}) };
+  // An amount rule you set comes before what the app learned about the store (and its "always" setting); it's the
+  // first suggestion even when the purchase still needs a look.
+  const hit = amountRuleFor(ctx.data.bank.amountRules, m, t.flow, (id) => ctx.model.budgets.has(id)) ?? undefined;
+  const learned = prediction.suggestions.map((s) => ({ extraId: s.extraId, p: round2(s.p) }));
+  const suggest = hit ? [{ extraId: hit.extraId, p: 1 }, ...learned.filter((s) => s.extraId !== hit.extraId)].slice(0, 3) : learned;
+  const withSuggest = { ...txn, suggest, maybeSameAs: maybe?.id, ...(billGuess ? { billGuess } : {}) };
+  if (hit && rule?.action !== 'ask' && !maybe && !billGuess) {
+    return { txn: { ...withSuggest, status: 'logged', how: 'amount' }, action: 'log', extraId: hit.extraId, refund, prediction, amountRule: hit };
+  }
+  if (hit) return { txn: withSuggest, action: 'review', refund, prediction, amountRule: hit };
   if (rule?.action === 'budget' && rule.extraId && ctx.model.budgets.has(rule.extraId) && !maybe && !billGuess) {
     return { txn: { ...withSuggest, status: 'logged', how: 'rule' }, action: 'log', extraId: rule.extraId, refund, prediction };
   }
@@ -224,6 +238,21 @@ export function planImport(data: AppData, parsed: ParsedStatement, today: IsoDat
   });
   const dates = items.map((x) => x.txn.date).sort();
   return { items, alreadyImported, pending, skippedRows: parsed.skippedRows, from: dates[0], to: dates[dates.length - 1], account: parsed.account };
+}
+
+/**
+ * Your pick for one purchase in an import's preview: file it in this budget, or ('review') look at it after
+ * importing. Only that purchase changes; your amount rules and store settings stay as they are.
+ */
+export function overridePlanItem(plan: ImportPlan, txnId: string, choice: string): ImportPlan {
+  return {
+    ...plan,
+    items: plan.items.map((i) => {
+      if (i.txn.id !== txnId || (i.action !== 'log' && i.action !== 'review')) return i;
+      if (choice === 'review') return { ...i, action: 'review', extraId: undefined, overridden: true, txn: { ...i.txn, status: 'review', how: '' } };
+      return { ...i, action: 'log', extraId: choice, overridden: true, txn: { ...i.txn, status: 'logged', how: 'you' } };
+    }),
+  };
 }
 
 function budgetName(d: AppData, id: string) {

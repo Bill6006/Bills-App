@@ -3,6 +3,7 @@ import { fmtDow, fmtShort, parseISOToMs } from '../../engine/dates';
 import { fmtMoney, round2 } from '../../engine/money';
 import { billChoices, fileTxn, linkedBill, linkTxn, markAsBill, namedBill, reviewAgain, reviewTxns, skipTxn } from '../../engine/bank/importer';
 import { buildModel, predict, type Model } from '../../engine/bank/learn';
+import { amountRuleFor, sideText, type AmountHit } from '../../engine/bank/amountRules';
 import { describeMerchant } from '../../engine/bank/merchant';
 import { MISC_ID, type BankTxn, type RecurringItem } from '../../engine/types';
 import { openSheet } from '../../state/sheets';
@@ -57,8 +58,9 @@ function ReviewSheet({ onClose }: { onClose: () => void }) {
 
 const kindOfTxn = (t: BankTxn) => t.kind ?? describeMerchant(t.merchant).kind;
 
-function whyText(t: BankTxn, s: Array<{ extraId: string; p: number }>, names: (id: string) => string): string {
+function whyText(t: BankTxn, s: Array<{ extraId: string; p: number }>, names: (id: string) => string, hit?: AmountHit | null): string {
   const kind = kindOfTxn(t);
+  if (hit) return `Your amount rule: ${hit.rule.name.toLowerCase()} ${sideText(hit.rule, hit.side)} go to ${names(hit.extraId)}.`;
   if (kind === 'fee') return 'A fee from your bank, so the app always asks.';
   if (!s.length) return kind === 'atm' ? 'Cash from an ATM: where does it usually go?' : kind === 'p2p' ? 'A payment to a person, so the app always asks.' : 'First time at this store.';
   if (kind === 'gas' && s.length > 1 && s[1].p >= 0.2) return `At gas stations you've filed amounts like this under ${names(s[0].extraId)} and ${names(s[1].extraId)}.`;
@@ -74,7 +76,10 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
   const names = (id: string) => displayName(data, id);
   const amount = round2(Math.abs(t.amount));
   const live = predict(model, { key: t.merchantKey, kind: kindOfTxn(t) }, amount, t.bankCategory).suggestions;
-  const guesses = live.length ? live : t.suggest || [];
+  // Your amount rule for this store (or kind of store) comes first; picking something else doesn't change it.
+  const hit = amountRuleFor(data.bank.amountRules, { key: t.merchantKey, kind: kindOfTxn(t) }, amount, (id) => opts.some((o) => o.id === id));
+  const learned = live.length ? live : t.suggest || [];
+  const guesses = hit ? [{ extraId: hit.extraId, p: 1 }, ...learned.filter((s) => s.extraId !== hit.extraId)] : learned;
   const suggested = guesses.map((s) => s.extraId).filter((id) => opts.some((o) => o.id === id)).slice(0, 2);
   const refund = t.amount > 0;
   const maybe = t.maybeSameAs ? data.spendEntries.find((e) => e.id === t.maybeSameAs) : undefined;
@@ -111,7 +116,7 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
           {sameAsPlan ? `Looks like your ${guessBill.name} bill.` : `Looks like your ${guessBill.name} bill, but your plan has it at ${fmtMoney(Number(guessBill.amount) || 0)}.`}
         </Note>
       )}
-      {!guessBill && mode !== 'bill' && mode !== 'billAmount' && mode !== 'billExtra' && <p className="sub">{whyText(t, guesses, names)}</p>}
+      {!guessBill && mode !== 'bill' && mode !== 'billAmount' && mode !== 'billExtra' && <p className="sub">{whyText(t, guesses, names, hit)}</p>}
       {maybe && (
         <Note tone="info" action={<button type="button" className="btn sm ghost" onClick={() => update((d) => linkTxn(d, t.id, maybe.id), { undo: 'Matched to your log' })}>Yes, same purchase</button>}>
           Maybe the same as your {fmtShort(parseISOToMs(maybe.date))} log: {maybe.note || names(maybe.extraId)}, {fmtMoney(Math.abs(maybe.amount))} in {names(maybe.extraId)}.

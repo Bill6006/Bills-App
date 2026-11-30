@@ -213,6 +213,15 @@ export interface BillLink { billId: string; text: string; amount: number }
 /** Your own rule for a store: always file it in a budget, always ask, or always skip it. */
 export interface MerchantRule { key: string; name: string; action: 'budget' | 'ask' | 'skip'; extraId?: string }
 
+/** Kinds of store an amount rule can cover: every gas station, restaurant, grocery store or ATM. */
+export type AmountRuleKind = 'gas' | 'restaurant' | 'grocery' | 'atm';
+
+/**
+ * Files imported purchases by amount, for one store (`key`) or every store of a kind: under `threshold` into
+ * `under`, that much or more into `over`. A side left out is decided the usual way. Only new imports use it.
+ */
+export interface AmountRule { id: string; key?: string; kind?: AmountRuleKind; name: string; threshold: number; under?: string; over?: string }
+
 /** How to read one bank's CSV layout, remembered after you confirm it once. */
 export interface CsvProfile {
   signature: string;
@@ -236,6 +245,8 @@ export interface BankData {
   rules: MerchantRule[];
   profiles: CsvProfile[];
   billLinks?: BillLink[];
+  /** Your amount rules (Plan › Bank import). */
+  amountRules?: AmountRule[];
   lastImportAt?: string;
   /** Latest transaction date seen in an import. */
   lastTxnDate?: IsoDate;

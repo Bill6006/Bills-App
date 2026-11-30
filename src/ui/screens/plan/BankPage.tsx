@@ -14,6 +14,9 @@ import { openBankImport } from '../../sheets/BankImportSheet';
 import { openReview } from '../../sheets/ReviewSheet';
 import { IconFile } from '../../icons';
 import { PlanHeader } from './common';
+import { AmountRulesCard, openAmountRule, ruleSummary, type KnownStore } from './AmountRules';
+import { validAmountRules } from '../../../engine/bank/amountRules';
+import { sameStore } from '../../../engine/bank/merchant';
 
 interface Store { key: string; name: string; count: number; top: string; topShare: number; rule?: MerchantRule }
 
@@ -32,6 +35,7 @@ export function BankPage() {
     for (const r of data.bank.rules) if (!list.some((s) => s.key === r.key)) list.push({ key: r.key, name: r.name, count: 0, top: r.extraId || '', topShare: 0, rule: r });
     return list;
   }, [data, today]);
+  const known: KnownStore[] = stores.map((s) => ({ key: s.key, name: s.name }));
   const [showAll, setShowAll] = useState(false);
   const last = data.bank.lastImportAt;
   const lastCount = last ? data.bank.txns.filter((t) => t.importedAt === last).length : 0;
@@ -52,12 +56,14 @@ export function BankPage() {
 
       <Note tone="info">Nothing gets counted twice. Earlier imports are recognized, the same purchase in a CSV and a QFX is matched, purchases you logged by hand are linked instead of added, and pending charges wait until they post.</Note>
 
+      <AmountRulesCard stores={known} />
+
       <section className="card flush">
         <div className="card-head pad"><span className="lbl">Stores it knows</span><span className="sub">{stores.length}</span></div>
         {stores.length ? (
           <div className="list">
             {(showAll ? stores : stores.slice(0, 20)).map((s) => (
-              <button key={s.key} type="button" className="row no-lead" onClick={() => openStore(s)}>
+              <button key={s.key} type="button" className="row no-lead" onClick={() => openStore(s, known)}>
                 <span className="main-col"><span className="title">{s.name}</span><span className="sub">{s.count ? `${displayName(data, s.top)} · ${Math.round(s.topShare * s.count)} of ${s.count} time${s.count === 1 ? '' : 's'}` : 'No purchases yet'}</span></span>
                 <span className="trail">{s.rule ? <Chip tone="brass">{s.rule.action === 'skip' ? 'Always skip' : s.rule.action === 'ask' ? 'Always ask' : `Always ${displayName(data, s.rule.extraId || '')}`}</Chip> : <span className="sub">Learning</span>}</span>
               </button>
@@ -107,12 +113,13 @@ export function BankPage() {
   );
 }
 
-function openStore(s: Store) {
-  openSheet((close) => <StoreSheet s={s} onClose={close} />);
+function openStore(s: Store, stores: KnownStore[]) {
+  openSheet((close) => <StoreSheet s={s} stores={stores} onClose={close} />);
 }
 
-function StoreSheet({ s, onClose }: { s: Store; onClose: () => void }) {
+function StoreSheet({ s, stores, onClose }: { s: Store; stores: KnownStore[]; onClose: () => void }) {
   const data = useActive();
+  const amountRule = validAmountRules(data.bank.amountRules).find((r) => r.key && sameStore(r.key, s.key));
   const rule = data.bank.rules.find((r) => r.key === s.key);
   const opts = budgetOptions(data).filter((o) => !o.archived);
   const set = (action: 'budget' | 'ask' | 'skip' | 'learn', extraId?: string) => {
@@ -136,6 +143,10 @@ function StoreSheet({ s, onClose }: { s: Store; onClose: () => void }) {
         </div>
       </div>
       <p className="sub">"Learn" is best for stores where you buy different things, like gas stations. It uses the amount to tell a fill-up from a snack.</p>
+      <div className="field"><span className="lbl">Amount rule</span>
+        {amountRule && <p className="sub">{ruleSummary(data, amountRule)}. It comes before the setting above.</p>}
+        <button type="button" className="btn ghost sm" onClick={() => { onClose(); openAmountRule({ stores, store: { key: s.key, name: s.name } }); }}>{amountRule ? 'Edit the amount rule' : 'File by amount at this store'}</button>
+      </div>
     </Sheet>
   );
 }

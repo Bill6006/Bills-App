@@ -1,14 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
 import { fmtRange, fmtShort, parseISOToMs } from '../../engine/dates';
 import { fmtMoney, round2 } from '../../engine/money';
-import { applyImport, planImport, type ImportPlan, type PlanItem } from '../../engine/bank/importer';
+import { applyImport, overridePlanItem, planImport, type ImportPlan, type PlanItem } from '../../engine/bank/importer';
+import { sideText } from '../../engine/bank/amountRules';
 import { parseStatement, readCsvRows, type ParsedStatement } from '../../engine/bank/statement';
 import { isPdfBytes } from '../../engine/bank/pdfItems';
 import { describeMerchant } from '../../engine/bank/merchant';
 import type { CsvProfile } from '../../engine/types';
 import { openSheet } from '../../state/sheets';
 import { update, useActive, useStore } from '../../state/store';
-import { displayName } from '../../state/spendingModels';
+import { budgetOptions, displayName } from '../../state/spendingModels';
 import { Sheet } from '../components/Sheet';
 import { Amount, Chip, Note } from '../components/bits';
 import { Segmented, Select } from '../components/controls';
@@ -81,6 +82,7 @@ function BankImportSheet({ onClose }: { onClose: () => void }) {
 
   if (step.kind === 'preview') {
     return <Preview plan={step.plan} parsed={step.parsed} onBack={() => setStep({ kind: 'choose' })} onClose={onClose}
+      onOverride={(txnId, choice) => setStep({ ...step, plan: overridePlanItem(step.plan, txnId, choice) })}
       onImport={() => {
         const n = (a: string) => step.plan.items.filter((i) => i.action === a).length;
         const review = n('review');
@@ -167,8 +169,11 @@ function ColumnCheck({ parsed, onOk, onBack, onClose }: { parsed: ParsedStatemen
 
 // ---------- preview ----------
 
-function Preview({ plan, parsed, onImport, onBack, onClose }: { plan: ImportPlan; parsed: ParsedStatement; onImport: () => void; onBack: () => void; onClose: () => void }) {
+function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan: ImportPlan; parsed: ParsedStatement; onImport: () => void; onBack: () => void; onClose: () => void; onOverride: (txnId: string, choice: string) => void }) {
   const data = useActive();
+  // Purchases an amount rule covers: each can be changed here, just for this import.
+  const ruled = plan.items.filter((i) => i.amountRule && (i.action === 'log' || i.action === 'review'));
+  const choices = [...budgetOptions(data).filter((o) => !o.archived).map((o) => ({ value: o.id, label: o.name })), { value: 'review', label: 'Look at it after importing' }];
   const pdf = parsed.pdf;
   const log = plan.items.filter((i) => i.action === 'log');
   const match = plan.items.filter((i) => i.action === 'match');
@@ -215,6 +220,27 @@ function Preview({ plan, parsed, onImport, onBack, onClose }: { plan: ImportPlan
               </div>
             ))}
           </div>
+        </details>
+      )}
+      {ruled.length > 0 && (
+        <details className="disclosure card flush" open>
+          <summary className="pad"><span className="lbl">Filed by your amount rules ({ruled.length})</span><IconChevronDown /></summary>
+          <div className="list">
+            {ruled.map((i) => {
+              const h = i.amountRule!;
+              const note = i.overridden ? 'changed by you' : i.action === 'review' ? `needs a look (rule says ${displayName(data, h.extraId)})` : `${h.rule.name} ${sideText(h.rule, h.side)}`;
+              return (
+                <div key={i.txn.id} className="row no-lead ruled-row">
+                  <span className="main-col">
+                    <span className="title">{i.txn.merchant}</span>
+                    <span className="sub">{fmtShort(parseISOToMs(i.txn.date))} · {fmtMoney(Math.abs(i.txn.amount))}{i.refund ? ' refund' : ''} · {note}</span>
+                  </span>
+                  <span className="trail"><Select value={i.action === 'review' ? 'review' : i.extraId!} options={choices} onChange={(v) => onOverride(i.txn.id, v)} /></span>
+                </div>
+              );
+            })}
+          </div>
+          <p className="sub pad">Change one here and only that purchase changes; your rule stays the same.</p>
         </details>
       )}
       {match.length > 0 && (
