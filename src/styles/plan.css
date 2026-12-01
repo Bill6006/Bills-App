@@ -178,6 +178,8 @@ details.disclosure:not(.card) > summary { padding: 6px 0; }
 .opt-ok-title svg { width: 26px; height: 26px; color: var(--save); flex-shrink: 0; }
 .opt-lowest { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 .opt-lowest .money { margin: 2px 0 0; }
+.opt-addon { border-style: dashed; }
+.opt-status { padding-top: 2px; }
 .opt-alt { gap: 8px; border-color: color-mix(in oklab, var(--save) 30%, var(--line)); }
 .opt-alt .btn-row { margin-top: 2px; }
 /* Folded sections, closed until you open them */

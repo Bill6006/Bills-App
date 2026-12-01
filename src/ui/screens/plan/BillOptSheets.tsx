@@ -122,11 +122,11 @@ function ConfirmChangeSheet({ change, onClose }: { change: DueDateChange; onClos
 
 // ---------- smoothing reserve ----------
 
-export function openConfirmReserve(amount: number) {
-  openSheet((close) => <ConfirmReserveSheet amount={amount} onClose={close} />);
+export function openConfirmReserve(amount: number, note?: string) {
+  openSheet((close) => <ConfirmReserveSheet amount={amount} note={note} onClose={close} />);
 }
 
-function ConfirmReserveSheet({ amount, onClose }: { amount: number; onClose: () => void }) {
+function ConfirmReserveSheet({ amount, note, onClose }: { amount: number; note?: string; onClose: () => void }) {
   const data = useActive();
   const today = useStore((s) => s.today);
   const months = data.prefs.billOptMonths ?? 12;
@@ -148,6 +148,7 @@ function ConfirmReserveSheet({ amount, onClose }: { amount: number; onClose: () 
     <Sheet title="Smoothing reserve" eyebrow="Bills account" onClose={onClose}
       footer={<button type="button" className="btn" disabled={!live} onClick={save}>Keep {ok ? fmtMoney(value) : 'it'} in Bills</button>}>
       <p className="sub body">Extra kept in the Bills account from {fmtMonthLong(from)} on. Bills due before the paycheck that covers them are paid from it, and it fills back up by the end of the month, so every paycheck moves an even share.</p>
+      {note && <Note tone="info">{note}</Note>}
       <Field label="Amount" hint="Bill Optimization suggests the smallest amount that covers every month.">
         {(id) => <MoneyInput id={id} value={Number.isFinite(value) ? value : null} onChange={setValue} />}
       </Field>
@@ -186,7 +187,7 @@ function DueFlexSheet({ item, onClose }: { item: OptItem; onClose: () => void })
   const [movable, setMovable] = useState(!item.flex?.fixed);
   const [limited, setLimited] = useState(item.flex?.from != null);
   const [from, setFrom] = useState<number>(item.flex?.from ?? 1);
-  const [to, setTo] = useState<number>(item.flex?.to ?? 28);
+  const [to, setTo] = useState<number>(item.flex?.to ?? 31);
   const save = () => {
     update((d) => {
       const target = item.kind === 'bill' ? d.bills.find((b) => b.id === item.id) : d.debts.find((x) => x.id === item.id);
@@ -212,7 +213,7 @@ function DueFlexSheet({ item, onClose }: { item: OptItem; onClose: () => void })
               </div>
               <p className="sub">Allowed: {describeDays(allowedDays({ from, to }))}{from > to ? ' (through the end of the month and into the next)' : ''}.</p>
             </>
-          ) : <p className="sub">Any day from the 1st to the 28th, the days most companies offer.</p>}
+          ) : <p className="sub">Any day from the 1st to the 31st. The 29th–31st fall on the last day of shorter months; turn on "Only some days" if the company limits them (many allow the 1st–28th).</p>}
         </>
       )}
     </Sheet>

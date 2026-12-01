@@ -66,7 +66,7 @@ function headline(now: Metrics, after: Metrics): string {
   return `Keep ${fmtMoney(g.avg)} more per paycheck`;
 }
 
-const KIND_LABEL: Record<Recommendation['kind'], string> = { best: 'Best date changes', fewest: 'Fewest date changes', one: 'One date change', reserve: 'Smoothing reserve' };
+const KIND_LABEL: Record<Recommendation['kind'], string> = { best: 'Suggested changes', all: 'Every helpful change', one: 'One date change', hybrid: 'Changes plus a reserve', reserve: 'Smoothing reserve' };
 
 /** Plan › Bill Optimization: what to do first, everything else folded away. */
 export function BillOptPage() {
@@ -109,10 +109,11 @@ function Results({ v, stale }: { v: OptView; stale: boolean }) {
   const viewOf = (rec: Recommendation | null | undefined) => (rec ? v.recs.find((r) => r.rec === rec) ?? null : null);
   const primary = viewOf(pick.primary);
   const alt = pick.reserve ? viewOf(pick.reserve.rec) : null;
+  const hybrid = viewOf(pick.hybrid);
   const others = pick.others.map(viewOf).filter((x): x is RecView => !!x);
   return (
     <div className={`opt-body${stale ? ' is-stale' : ''}`}>
-      {primary ? <Verdict r={primary} v={v} /> : <NoChanges v={v} />}
+      {primary ? <Verdict r={primary} v={v} hybrid={hybrid} /> : <NoChanges v={v} />}
       {alt && pick.reserve && <ReserveAlt r={alt} v={v} better={pick.reserve.better} />}
       {primary && (
         <Disclosure title="Before and after" sub={`${v.months} months, ${plural(v.current.periods.length, 'paycheck')}`}>
@@ -158,10 +159,13 @@ function NoChanges({ v }: { v: OptView }) {
     <section className="card opt-verdict">
       <div className="opt-ok-title"><IconCheckCircle />No changes needed</div>
       <p className="sub body">
-        {v.pinches.length
-          ? 'No change to the due dates you can move would help enough to be worth it.'
-          : 'Your bills are already spread so every paycheck moves an even share to Bills.'}
+        {!v.pinches.length
+          ? 'Every paycheck already moves an even share to Bills, so no due-date change can do better.'
+          : v.opt.status.belowThreshold
+            ? 'The best change you allow would add less than $10 a paycheck, so it isn\'t worth a call.'
+            : 'No change to the due dates you allow would help.'}
       </p>
+      <Status v={v} />
       <div className="opt-lowest">
         <span className="lbl">Lowest projected Unassigned</span>
         <span className={`money m-md${cur.unassignedMin < 0 ? ' danger-t' : ''}`}>{fmtMoney(cur.unassignedMin)}</span>
@@ -171,7 +175,7 @@ function NoChanges({ v }: { v: OptView }) {
   );
 }
 
-function Verdict({ r, v }: { r: RecView; v: OptView }) {
+function Verdict({ r, v, hybrid }: { r: RecView; v: OptView; hybrid: RecView | null }) {
   const now = v.current, after = r.metrics;
   const g = gains(now, after);
   const reserve = r.rec.reserve;
@@ -186,8 +190,56 @@ function Verdict({ r, v }: { r: RecView; v: OptView }) {
         <Stats now={now} after={after} />
       </div>
       {reserve ? <ReserveAction r={r} v={v} /> : <ChangeList changes={r.rec.changes} />}
+      {hybrid && <HybridAddon h={hybrid} v={v} base={after} />}
+      <Status v={v} />
       <Costs r={r} v={v} />
     </section>
+  );
+}
+
+/** Changes plus a smaller reserve: shown inside the suggestion, as an optional extra step. */
+function HybridAddon({ h, v, base }: { h: RecView; v: OptView; base: Metrics }) {
+  const amount = h.rec.reserve!.amount;
+  const g = gains(base, h.metrics);
+  return (
+    <div className="opt-todo opt-addon">
+      <div className="opt-todo-row">
+        <span className="main-col">
+          <span className="title">Plus a {fmtMoney(amount)} reserve</span>
+          <span className="sub">
+            Covers what these changes can't: lowest paycheck {fmtMoney(h.metrics.unassignedMin)}{g.avg >= 0.005 ? `, ${fmtMoney(g.avg)} more per paycheck on average` : ''}{v.current.below && h.metrics.below === 0 ? ', none under your Safety net' : ''}. Optional.
+          </span>
+        </span>
+        <span className="trail"><button type="button" className="link-btn" onClick={() => openConfirmReserve(amount, 'Sized for after the date changes above. Before they happen, it covers less.')}>Turn on…</button></span>
+      </div>
+    </div>
+  );
+}
+
+/** Whether this is the best possible for the bills and days you allow, or what limits it. */
+function Status({ v }: { v: OptView }) {
+  const st = v.opt.status;
+  const hasRec = v.opt.recommendations.some((r) => r.kind === 'best');
+  const lines: Array<{ ok: boolean; text: string }> = [];
+  if (hasRec) {
+    if (st.leftOut) lines.push({ ok: st.optimal, text: `Within ${fmtMoney(Math.max(st.leftOut.min, st.leftOut.avg))} a paycheck of the best possible. ${plural(st.leftOut.changes, 'more change')} would add less than ${fmtMoney(MIN_GAIN)} all together (see Other options).` });
+    else if (st.optimal) lines.push({ ok: true, text: `Best possible for the days you allow${st.method === 'exact' ? `: every combination checked` : ''}.` });
+  } else if (v.pinches.length && st.optimal && !st.belowThreshold) {
+    lines.push({ ok: true, text: `Checked${st.method === 'exact' ? ' every combination' : ''}: no due date you allow does better.` });
+  }
+  if (!st.optimal) lines.push({ ok: false, text: 'Best found. There were too many combinations to check them all.' });
+  for (const l of st.limits) {
+    const who = joinAnd(l.names);
+    const more = l.avg >= l.min ? `add up to ${fmtMoney(l.avg)} per paycheck on average` : `raise your lowest paycheck by up to ${fmtMoney(l.min)}`;
+    if (l.kind === 'fixed') lines.push({ ok: false, text: `You've marked ${who} as fixed. If its due date can move, that could ${more}.` });
+    else if (l.kind === 'days') lines.push({ ok: false, text: `${who} only allows some days. Any day could ${more}.` });
+    else lines.push({ ok: false, text: `${who} ${l.names.length > 1 ? 'have' : 'has'} a payment due within a week. Switching that one too could ${more}.` });
+  }
+  if (!lines.length) return null;
+  return (
+    <div className="checks opt-status">
+      {lines.map((l, i) => <Check key={i} ok={l.ok}>{l.text}</Check>)}
+    </div>
   );
 }
 
@@ -263,6 +315,11 @@ function Costs({ r, v }: { r: RecView; v: OptView }) {
     }
     const bills = r.rec.changes.filter((c) => c.kind === 'bill').map((c) => c.name);
     if (bills.length) lines.push(<>Ask {bills.length > 2 ? 'each company' : joinAnd(bills)} about any fee or partial charge for switching.</>);
+    const onPayday = r.rec.changes.filter((c) => c.tight > 0);
+    if (onPayday.length) {
+      const every = onPayday.every((c) => c.tight >= v.months);
+      lines.push(<>{joinAnd(onPayday.map((c) => `${c.name}'s new day`))} {onPayday.length > 1 ? 'are' : 'is'} on or right after a payday{every ? '' : ' in some months'}: make sure your paycheck lands first, or pick another day that works.</>);
+    }
     lines.push(<>Wait until {r.rec.changes.length > 1 ? 'each company confirms' : r.rec.changes[0].kind === 'loan' ? 'your lender confirms' : `${r.rec.changes[0].name} confirms`}; until then, keep paying on the current {r.rec.changes.length > 1 ? 'dates' : 'date'}.</>);
   }
   if (now.released - after.released > 0.5) {
@@ -404,7 +461,7 @@ function HowItWorks() {
     <div className="stack opt-how">
       <p className="sub body">Both paychecks in a month move the same amount to Bills, and months can differ. That amount is an even share of the month's bills, unless a bill is due before the paycheck that would cover it: then both paychecks move more, and the extra comes back on the 1st.</p>
       <p className="sub body">Moving that bill only changes when your money reaches you: at payday instead of on the 1st. It doesn't create money. The real costs are loan interest while a payment switches, and any fee a company charges.</p>
-      <p className="sub body">Suggestions raise your lowest paycheck first, then cut the paychecks under your Safety net, then lift the rest. A change worth less than {fmtMoney(MIN_GAIN)} a paycheck isn't suggested. Each switch moves one payment within its pay cycle, so nothing is paid twice or skipped.</p>
+      <p className="sub body">Suggestions raise your lowest paycheck first, then cut the paychecks under your Safety net, then lift the rest. When it's practical, every combination of useful changes is checked, and the result says whether it's the best possible. Changes that would add less than {fmtMoney(MIN_GAIN)} a paycheck all together are left out. Each switch moves one payment within its pay cycle, so nothing is paid twice or skipped.</p>
       <p className="sub body">A smoothing reserve gets the same result without calls: a set amount stays in Bills, pays bills due early and refills by month end.</p>
     </div>
   );
@@ -438,7 +495,7 @@ function DueDatesCard({ items }: { items: OptItem[] }) {
   const byDay = (a: OptItem, b: OptItem) => (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name);
   return (
     <Disclosure title="Due dates you can change" sub={`${can.length} can move · ${fixed.length} stay put`}>
-      <p className="sub">Suggestions only move bills whose due date can change, to days the company allows (any day from the 1st to the 28th unless you set it). Tap a bill to change that.</p>
+      <p className="sub">Suggestions only move bills whose due date can change, to days the company allows: any day unless you set it (the 29th–31st fall on the last day of shorter months). Tap a bill to change that.</p>
       <div className="list">
         {[...items].sort(byDay).map((i) => (
           <button key={i.key} type="button" className="row no-lead" disabled={i.reason === 'not-monthly'} onClick={() => openDueFlex(i)}>

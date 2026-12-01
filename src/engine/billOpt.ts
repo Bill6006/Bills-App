@@ -38,10 +38,9 @@ import { ALL_FIXES, type AppData, type Debt, type DueFlex, type RecurringItem, t
 /** A change can start with a payment at least this many days away (time to ask the company). */
 export const LEAD_DAYS = 7;
 /** Days a due date may move to when you haven't said otherwise. */
-export const DEFAULT_DAYS = { from: 1, to: 28 } as const;
+export const DEFAULT_DAYS = { from: 1, to: 31 } as const;
 /** Differences under a dollar don't decide anything. */
 const TOL = 1;
-const MAX_CHANGES = 8;
 /**
  * The smallest gain worth acting on, in dollars per paycheck (on your lowest paycheck or on average). A change below it
  * isn't suggested, unless it means fewer paychecks under your Safety net or less money to add to Bills.
@@ -182,8 +181,8 @@ function nextOld(data: AppData, item: Pick<OptItem, 'kind' | 'id' | 'day'>, due:
  * How a move to `toDay` would happen: starting with the first payment at least LEAD_DAYS away, that payment is made on
  * the new day in the same pay cycle (so each cycle still pays it exactly once, and no paycheck pays it twice).
  */
-export function planChange(data: AppData, item: Pick<OptItem, 'key' | 'kind' | 'id' | 'name' | 'day'>, toDay: number, today: IsoDate): DueDateChange {
-  const earliest = plusDays(today, LEAD_DAYS);
+export function planChange(data: AppData, item: Pick<OptItem, 'key' | 'kind' | 'id' | 'name' | 'day'>, toDay: number, today: IsoDate, lead = LEAD_DAYS): DueDateChange {
+  const earliest = plusDays(today, lead);
   let from = firstOld(data, item, earliest, today);
   let to = onOrAfter(cycleStart(from, data.settings), toDay);
   for (let g = 0; g < 4 && to < earliest; g++) {
@@ -394,12 +393,21 @@ interface Frame {
   pays: Pay[];
 }
 
+/** A payment's place in its pay cycle (later is easier on the paychecks), its amount and where it is. */
+interface CyclePay { pos: number; amt: number; f: number; di: number }
+
+/** One way to pay a bill or loan: its payments in every month of the search. */
 interface Option {
   /** null: keep today's due day. */
   day: number | null;
   change?: DueDateChange;
   /** Payments per month of the search, as [day index, amount]. */
   byFrame: Array<Array<[number, number]>>;
+  /** The same payments, flat (month × 64 + day index, and amount), for fast scoring. */
+  at: Int32Array;
+  amt: Float64Array;
+  /** The payments in each pay cycle that matters to the score. */
+  cycles: Map<number, CyclePay[]>;
   sig: string;
   /** One-time genuine cost of switching (loan interest; positive costs more). */
   cost: number;
@@ -407,8 +415,8 @@ interface Option {
   tight: number;
   /** Days later (or earlier) one payment moves while switching. */
   shift: number;
-  /** Days with the very same effect on every paycheck. */
-  sameAs: number[];
+  /** Not a real day: the best place and amount each pay cycle could get (for the upper bound). */
+  virtual?: boolean;
 }
 
 export interface Score {
@@ -447,6 +455,20 @@ export function worthIt(a: Score, b: Score): boolean {
   return a.adds < b.adds - 0.01 || a.below < b.below || a.min - b.min >= MIN_GAIN - 0.005 || meanUnassigned(a) - meanUnassigned(b) >= MIN_GAIN - 0.005;
 }
 
+/**
+ * Whether `a` is within the convenience threshold of `b` (normally the best possible): nothing more to add to Bills, no
+ * more paychecks under your Safety net, and less than MIN_GAIN lower on your lowest paycheck and on average. The
+ * threshold applies to the changes left out all together, never to one bill at a time.
+ */
+export function within(a: Score, b: Score): boolean {
+  return a.adds <= b.adds + 0.01 && a.below <= b.below && b.min - a.min < MIN_GAIN - 0.005 && meanUnassigned(b) - meanUnassigned(a) < MIN_GAIN - 0.005;
+}
+
+/** The same result for practical purposes: lowest paycheck, Safety net, money to add, and the average to the dollar. */
+export function sameResult(a: Score, b: Score): boolean {
+  return Math.abs(a.adds - b.adds) < 0.01 && a.below === b.below && Math.abs(a.min - b.min) < TOL && Math.abs(meanUnassigned(a) - meanUnassigned(b)) < TOL;
+}
+
 /** Steps 1–5 of the ranking: negative when `a` leaves you better off. */
 export function comparePrimary(a: Score, b: Score): number {
   if (Math.abs(a.adds - b.adds) >= 0.01) return a.adds - b.adds;
@@ -458,7 +480,20 @@ export function comparePrimary(a: Score, b: Score): number {
   return 0;
 }
 
-interface ItemSearch { item: OptItem; options: Option[]; dayToOption: Map<number, number> }
+interface ItemSearch {
+  item: OptItem;
+  /** Option 0 keeps today's day; then one option per class of days that act the same; the last two are virtual. */
+  options: Option[];
+  /** The days in each option's class, and the ones you allow (empty for keep and the virtual options). */
+  classDays: number[][];
+  allowedIn: number[][];
+  dayToOption: Map<number, number>;
+  /** Real options worth trying within the days you allow: every other one is never better than one of these. */
+  useful: number[];
+  /** The virtual best within the days you allow, and over every day tried. */
+  bestAllowed: number;
+  bestAny: number;
+}
 
 export interface Search {
   /** The bills and loans that can move, each with its options (option 0 keeps today's day). */
@@ -470,6 +505,8 @@ export interface Search {
   score: (choice: number[], reserve?: number) => Score;
   /** The smallest reserve that keeps every month's move at its even share (0 when none is needed). */
   reserveNeeded: (choice: number[]) => number;
+  /** How much the counted paychecks move above their month's even share, all together (0 when none does). */
+  overshoot: (choice: number[]) => number;
 }
 
 function occEntries(occ: OccMap, start: number): Array<[number, number]> {
@@ -478,13 +515,42 @@ function occEntries(occ: OccMap, start: number): Array<[number, number]> {
   return out;
 }
 
-/** Builds the search: months from last month to `months` + 1 ahead, and every option for every bill that can move. */
-export function buildSearch(data: AppData, today: IsoDate, months: number, items: OptItem[] = optItems(data, today)): Search {
+/**
+ * Whether `a` is never worse for the paychecks than `b`: in every pay cycle that counts, each payment is at least as late
+ * in the cycle and no bigger. The Bills move only depends on how much is due before each payday within a cycle (the even
+ * share is the same wherever a payment falls in its cycle), so such an option can't make any paycheck smaller.
+ */
+function dominates(a: Option, b: Option): boolean {
+  const keys = new Set([...a.cycles.keys(), ...b.cycles.keys()]);
+  for (const c of keys) {
+    const x = a.cycles.get(c) ?? [], y = b.cycles.get(c) ?? [];
+    if (x.length !== y.length) return false;
+    const xs = [...x].sort((p, q) => p.pos - q.pos), ys = [...y].sort((p, q) => p.pos - q.pos);
+    for (let j = 0; j < xs.length; j++) if (xs[j].pos < ys[j].pos || xs[j].amt > ys[j].amt + 1e-6) return false;
+  }
+  return true;
+}
+
+export interface SearchOptions {
+  /** Days ahead the first payment that moves must be (default LEAD_DAYS). */
+  lead?: number;
+  /** Days to try for an item (default: the days you allow for it). */
+  tryDays?: (item: OptItem) => number[];
+  /**
+   * Options already worked out for the same data, today and months, to reuse: a bill's payments on a day don't depend on
+   * which other bills are being searched.
+   */
+  cache?: Map<string, Option>;
+}
+
+/** Builds the search: months from last month to `months` + 1 ahead, and every option for each bill or loan in `items`. */
+export function buildSearch(data: AppData, today: IsoDate, months: number, items: OptItem[] = optItems(data, today).filter((i) => i.movable), opts: SearchOptions = {}): Search {
   const s = data.settings;
   const todayMs = parseISOToMs(today);
   const m0 = today.slice(0, 7);
-  const movable = items.filter((i) => i.movable);
-  const moveKeys = new Set(movable.map((i) => i.key));
+  const lead = opts.lead ?? LEAD_DAYS;
+  const tryDays = opts.tryDays ?? ((i: OptItem) => i.days);
+  const moveKeys = new Set(items.map((i) => i.key));
   // The plan without the bills that can move: everything that stays put, and each paycheck's facts.
   const reduced: AppData = {
     ...data,
@@ -531,9 +597,41 @@ export function buildSearch(data: AppData, today: IsoDate, months: number, items
     }
     return n;
   };
+  // Pay cycle c runs from month c's first payday to month c+1's first; only cycles 0 to months + 1 reach the score.
+  const cyclesOf = (byFrame: Option['byFrame']) => {
+    const out = new Map<number, CyclePay[]>();
+    for (let f = 1; f < F; f++) {
+      for (const [di, amt] of byFrame[f]) {
+        const sg = frames[f].seg[di];
+        const c = sg === 0 ? f - 1 : f;
+        if (c < 0 || c > months + 1) continue;
+        const pos = sg === 0 ? frames[f - 1].N + 1 : sg;
+        const list = out.get(c);
+        const e = { pos, amt, f, di };
+        if (list) list.push(e); else out.set(c, [e]);
+      }
+    }
+    return out;
+  };
+  const flat = (byFrame: Option['byFrame']) => {
+    let n = 0;
+    for (const l of byFrame) n += l.length;
+    const at = new Int32Array(n), amt = new Float64Array(n);
+    let j = 0;
+    byFrame.forEach((l, f) => { for (const [di, a] of l) { at[j] = f * 64 + di; amt[j] = a; j++; } });
+    return { at, amt };
+  };
   const loanBefore = new Map<string, ReturnType<typeof payoffSchedule>>();
   const optionFor = (item: OptItem, day: number | null): Option => {
-    const change = day == null ? undefined : planChange(data, item, day, today);
+    const key = `${item.key}|${day ?? 'keep'}|${day == null ? 0 : lead}`;
+    const hit = opts.cache?.get(key);
+    if (hit) return hit;
+    const made = makeOption(item, day);
+    opts.cache?.set(key, made);
+    return made;
+  };
+  const makeOption = (item: OptItem, day: number | null): Option => {
+    const change = day == null ? undefined : planChange(data, item, day, today, lead);
     const byFrame: Option['byFrame'] = [];
     let cost = 0;
     if (item.kind === 'bill') {
@@ -552,142 +650,193 @@ export function buildSearch(data: AppData, today: IsoDate, months: number, items
         if (Number.isFinite(before.months) && Number.isFinite(after.months)) cost = round2(after.interest - before.interest);
       }
     }
-    return { day, change, byFrame, sig: sigOf(byFrame, item.kind === 'loan'), cost, tight: tightOf(byFrame), shift: change ? change.shift : 0, sameAs: day == null ? [] : [day] };
+    return { day, change, byFrame, ...flat(byFrame), cycles: cyclesOf(byFrame), sig: sigOf(byFrame, item.kind === 'loan'), cost, tight: tightOf(byFrame), shift: change ? change.shift : 0 };
   };
+  /** The best each pay cycle could get from any of these options: the latest place and the smallest amount. */
+  const virtualOf = (opts: Option[]): Option => {
+    const keys = new Set<number>();
+    for (const o of opts) for (const c of o.cycles.keys()) keys.add(c);
+    const byFrame: Option['byFrame'] = frames.map(() => []);
+    const cycles = new Map<number, CyclePay[]>();
+    for (const c of keys) {
+      const lists = opts.map((o) => o.cycles.get(c) ?? []);
+      // A cycle some option pays a different number of times is left empty: the bound stays on the safe side.
+      if (lists.some((l) => l.length !== 1)) continue;
+      let latest = lists[0][0], minAmt = Infinity;
+      for (const l of lists) { if (l[0].pos > latest.pos) latest = l[0]; if (l[0].amt < minAmt) minAmt = l[0].amt; }
+      byFrame[latest.f].push([latest.di, minAmt]);
+      cycles.set(c, [{ ...latest, amt: minAmt }]);
+    }
+    return { day: null, byFrame, ...flat(byFrame), cycles, sig: '', cost: 0, tight: 0, shift: 0, virtual: true };
+  };
+  // Of days that act the same, the gentler one is suggested: less loan interest, away from paydays, a smaller move.
+  const gentler = (x: Option, y: Option) => (Math.abs(x.cost - y.cost) >= TOL ? x.cost < y.cost : x.tight !== y.tight ? x.tight < y.tight : Math.abs(x.shift) !== Math.abs(y.shift) ? Math.abs(x.shift) < Math.abs(y.shift) : (x.day ?? 0) <= 28 && (y.day ?? 0) > 28);
 
-  // Only the bills that can move are searched; everything else is in the base above.
-  const searchItems: ItemSearch[] = movable.map((item) => {
+  const searchItems: ItemSearch[] = items.map((item) => {
+    const allowed = new Set(item.days);
     const keep = optionFor(item, null);
     const options: Option[] = [keep];
+    const classDays: number[][] = [[]], allowedIn: number[][] = [[]];
     const dayToOption = new Map<number, number>();
-    {
-      const bySig = new Map<string, number>();
-      bySig.set(keep.sig, 0);
-      for (const day of item.days) {
-        const o = optionFor(item, day);
-        const at = bySig.get(o.sig);
-        if (at == null) {
-          bySig.set(o.sig, options.length);
-          dayToOption.set(day, options.length);
-          options.push(o);
-          continue;
-        }
-        dayToOption.set(day, at);
-        if (at === 0) continue; // same effect as keeping it
-        // Same effect on every paycheck: keep the gentler day as the one to suggest.
+    const bySig = new Map<string, number>([[keep.sig, 0]]);
+    for (const day of tryDays(item)) {
+      const o = optionFor(item, day);
+      let at = bySig.get(o.sig);
+      if (at == null) {
+        at = options.length;
+        bySig.set(o.sig, at);
+        options.push(o);
+        classDays.push([]);
+        allowedIn.push([]);
+      } else if (at !== 0) {
+        // The class is suggested as a day you allow when it has one, and the gentlest of those.
         const cur = options[at];
-        cur.sameAs.push(day);
-        const better = (x: Option, y: Option) => (Math.abs(x.cost - y.cost) >= TOL ? x.cost < y.cost : x.tight !== y.tight ? x.tight < y.tight : Math.abs(x.shift) !== Math.abs(y.shift) ? Math.abs(x.shift) < Math.abs(y.shift) : (x.day ?? 0) <= 28 && (y.day ?? 0) > 28);
-        if (better(o, cur)) options[at] = { ...o, sameAs: cur.sameAs };
+        const okNew = allowed.has(day), okCur = cur.day != null && allowed.has(cur.day);
+        if ((okNew && !okCur) || (okNew === okCur && gentler(o, cur))) options[at] = o;
+      }
+      dayToOption.set(day, at);
+      if (at !== 0) {
+        classDays[at].push(day);
+        if (allowed.has(day)) allowedIn[at].push(day);
       }
     }
-    return { item, options, dayToOption };
+    // Options worth trying: keep, and each allowed class no other allowed option beats in every pay cycle.
+    const real = options.map((_, i) => i).filter((i) => i === 0 || allowedIn[i].length > 0);
+    const useful = real.filter((p) => p === 0 || !real.some((q) => q !== p && dominates(options[q], options[p]) && (!dominates(options[p], options[q]) || q < p)));
+    const bestAllowed = options.length;
+    options.push(virtualOf(real.map((i) => options[i])));
+    classDays.push([]);
+    allowedIn.push([]);
+    const bestAny = options.length;
+    options.push(virtualOf(options.slice(0, bestAllowed)));
+    classDays.push([]);
+    allowedIn.push([]);
+    return { item, options, classDays, allowedIn, dayToOption, useful, bestAllowed, bestAny };
   });
 
   // Where a reserve would start: this month while its first payday is still ahead, else next month.
   const p0 = frames[1].pays[0];
   const reserveFrom = p0 && p0.ms > todayMs ? 1 : 2;
 
+  // Scoring reuses these buffers: each call fills them in place.
+  const work = frames.map((fr) => new Float64Array(fr.base.length));
+  const AS2 = new Float64Array(F), TB1 = new Float64Array(F), res = new Float64Array(F);
+  const X = new Float64Array(F), seed = new Float64Array(F), endW = new Float64Array(F), nominal = new Float64Array(F);
   const run = (choice: number[], reserve?: number) => {
-    const days: Float64Array[] = [];
-    const AS2 = new Float64Array(F), TB1 = new Float64Array(F), res = new Float64Array(F);
+    for (let f = 0; f < F; f++) work[f].set(frames[f].base);
+    for (let i = 0; i < searchItems.length; i++) {
+      const o = searchItems[i].options[choice[i]];
+      const at = o.at, amt = o.amt;
+      for (let j = 0; j < at.length; j++) { const k = at[j]; work[k >> 6][k & 63] += amt[j]; }
+    }
     for (let f = 0; f < F; f++) {
-      const fr = frames[f];
-      const arr = new Float64Array(fr.base);
-      for (let i = 0; i < searchItems.length; i++) for (const [di, a] of searchItems[i].options[choice[i]].byFrame[f]) arr[di] += a;
+      const fr = frames[f], arr = work[f];
       let tb1 = 0, pre = 0;
       for (let d = 0; d < arr.length; d++) { tb1 += arr[d]; if (d < fr.firstPay) pre += arr[d]; }
       const r = reserve == null ? fr.reserve : f >= reserveFrom ? reserve : fr.reserve;
       res[f] = r;
-      days.push(arr);
       TB1[f] = round2(tb1);
       AS2[f] = round2(round2(pre) + fr.cushion + r);
     }
-    const X = new Float64Array(F), seed = new Float64Array(F), endW = new Float64Array(F), nominal = new Float64Array(F);
     for (let f = 0; f < F - 1; f++) {
       const fr = frames[f];
       // Same carry as the plan: a reserve starting next month is set aside on its 1st, not by this month's paychecks.
       const carry = res[f] === res[f + 1] ? AS2[f + 1] : round2(AS2[f + 1] - res[f + 1] + res[f]);
-      const tm = transferMath({ dayBills: days[f], isPay: fr.isPay, N: fr.N, AS2: AS2[f], TargetCarry: carry, TB1: TB1[f], cushion: fr.cushion, maxBills: fr.maxBills });
+      const tm = transferMath({ dayBills: work[f], isPay: fr.isPay, N: fr.N, AS2: AS2[f], TargetCarry: carry, TB1: TB1[f], cushion: fr.cushion, maxBills: fr.maxBills });
       X[f] = tm.billsPerPaycheck;
       nominal[f] = tm.nominal;
       seed[f] = round2(round2(AS2[f]) + tm.extraFunding);
       endW[f] = round2(seed[f] + tm.billsPerPaycheck * fr.N - TB1[f]);
     }
-    return { days, AS2, X, seed, endW, nominal };
   };
 
   const minimum = Math.max(0, round2(Number(s.pocket?.minimumSurvival || 0)));
   const baseMode = s.pocket?.thresholdMode === 'base';
   const keepChoice = searchItems.map(() => 0);
-  const keepSeedNow = run(keepChoice).seed[1];
+  run(keepChoice);
+  const keepSeedNow = seed[1];
+  const counted = frames.reduce((t, fr, f) => t + (f >= 1 && f <= months ? fr.pays.filter((p) => p.counted).length : 0), 0);
+  const us = new Float64Array(counted);
 
   const score = (choice: number[], reserve?: number): Score => {
-    const r = run(choice, reserve);
-    const us: number[] = [];
-    let below = 0;
+    run(choice, reserve);
+    let n = 0, below = 0;
     for (let f = 1; f <= months; f++) {
       for (const p of frames[f].pays) {
         if (!p.counted) continue;
-        const spending = round2(p.cap - r.X[f] - p.savings);
+        const spending = round2(p.cap - X[f] - p.savings);
         const u = round2(spending - p.planned);
-        us.push(u);
+        us[n++] = u;
         if (minimum > 0.009 && (baseMode ? spending : u) < minimum - 0.009) below++;
       }
     }
     let released = 0, added = 0;
     for (let f = 2; f <= months + 1; f++) {
-      const a = round2(r.seed[f] - r.endW[f - 1]);
+      const a = round2(seed[f] - endW[f - 1]);
       if (a < 0) released -= a; else added += a;
     }
     // Needing more in Bills right now than today's plan does is a shortfall too (a reserve's set-aside is scored apart).
-    if (reserve == null) added += Math.max(0, round2(r.seed[1] - keepSeedNow));
+    if (reserve == null) added += Math.max(0, round2(seed[1] - keepSeedNow));
     let changes = 0, cost = 0, tight = 0, shift = 0;
-    choice.forEach((c, i) => {
-      const o = searchItems[i].options[c];
+    for (let i = 0; i < choice.length; i++) {
+      const o = searchItems[i].options[choice[i]];
       tight += o.tight;
-      if (c === 0) return;
+      if (choice[i] === 0) continue;
       changes++;
       cost += o.cost;
       shift += Math.abs(o.shift);
-    });
-    us.sort((a, b) => a - b);
-    return { adds: round2(added), min: us.length ? us[0] : 0, below, sorted: us, released: round2(released), changes, cost: round2(cost), tight, shift };
+    }
+    const sorted = Array.from(us).sort((a, b) => a - b);
+    return { adds: round2(added), min: sorted.length ? sorted[0] : 0, below, sorted, released: round2(released), changes, cost: round2(cost), tight, shift };
   };
 
   const reserveNeeded = (choice: number[]): number => {
-    const r = run(choice);
+    run(choice);
     let need = 0;
     for (let f = reserveFrom; f <= months; f++) {
       const fr = frames[f];
       if (!fr.N) continue;
       // With the reserve on, the move is the even share; the account may dip into the reserve but never under the cushion.
-      const b0 = round2(round2(r.AS2[f]) - fr.cushion);
+      const b0 = round2(round2(AS2[f]) - fr.cushion);
       let D = 0, W = 0;
       for (let d = 0; d < fr.isPay.length; d++) {
         if (fr.isPay[d]) D += 1;
-        W += r.days[f][d];
-        if (D > 0) need = Math.max(need, W - b0 - r.nominal[f] * D);
+        W += work[f][d];
+        if (D > 0) need = Math.max(need, W - b0 - nominal[f] * D);
       }
     }
     return need > 0.004 ? Math.ceil(need / 10 - 1e-9) * 10 : 0;
   };
 
-  return { items: searchItems, frames, keep: keepChoice, reserveFrom, score, reserveNeeded };
+  const overshoot = (choice: number[]): number => {
+    run(choice);
+    let extra = 0;
+    for (let f = 1; f <= months; f++) for (const p of frames[f].pays) if (p.counted) extra += Math.max(0, X[f] - nominal[f]);
+    return round2(extra);
+  };
+
+  return { items: searchItems, frames, keep: keepChoice, reserveFrom, score, reserveNeeded, overshoot };
 }
 
 // ---------- recommendations ----------
 
 export interface PlannedChange extends DueDateChange {
-  /** Every allowed day that works just as well (the same effect on every paycheck). */
+  /** Every allowed day that does as well, within MIN_GAIN of the best possible. */
   okDays: number[];
   /** One-time cost of switching (loan interest; negative saves). */
   cost: number;
+  /** Months the new day lands on a payday or the day after. */
+  tight: number;
   /** What this change alone adds to the lowest Unassigned, and to Unassigned over the whole stretch. */
   effect: { min: number; total: number };
 }
 
-export type RecommendationKind = 'best' | 'fewest' | 'one' | 'reserve';
+/**
+ * best: the fewest changes within MIN_GAIN (all together) of the best possible. all: every helpful change, when that's
+ * better still. one: the single most useful change. hybrid: the best changes plus a smaller reserve for what they leave.
+ * reserve: a reserve alone, no calls.
+ */
+export type RecommendationKind = 'best' | 'all' | 'one' | 'hybrid' | 'reserve';
 
 export interface Recommendation {
   kind: RecommendationKind;
@@ -698,6 +847,32 @@ export interface Recommendation {
   reserveAfter: number;
 }
 
+/** A limit that may hold back more: a bill you locked or limited to some days, or a payment due too soon to switch. */
+export interface Limit {
+  kind: 'fixed' | 'days' | 'timing';
+  keys: string[];
+  names: string[];
+  /** Up to how much more it could add, on the lowest paycheck and on average (an upper bound). */
+  min: number;
+  avg: number;
+}
+
+export interface SearchStatus {
+  /** exact: every combination of the useful options was checked. search: too many; the best found step by step. */
+  method: 'exact' | 'search';
+  combinations: number;
+  evaluated: number;
+  /** The result reaches the best possible for the bills and days you allow (by checking or by the upper bound). */
+  optimal: boolean;
+  /** The best possible for the bills and days you allow, as an upper bound. */
+  bound: Score;
+  /** The best possible date change is worth less than MIN_GAIN a paycheck, so none is suggested. */
+  belowThreshold: boolean;
+  /** What the suggestion leaves out (changes worth less than MIN_GAIN together) compared with every helpful change. */
+  leftOut: { changes: number; min: number; avg: number } | null;
+  limits: Limit[];
+}
+
 export interface Optimization {
   months: number;
   items: OptItem[];
@@ -706,156 +881,273 @@ export interface Optimization {
   reserveNeeded: number;
   recommendations: Recommendation[];
   search: Search;
+  status: SearchStatus;
 }
 
+/** Combinations of useful options checked one by one; above this the search goes step by step. */
+export const EXACT_LIMIT = 8192;
+const ALL_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+
+interface Sel { choice: number[]; score: Score }
 const sameChoice = (a: number[], b: number[]) => a.every((x, i) => x === b[i]);
 
-/** The best arrangements of the bills you can move, the fewest-changes alternatives, and a no-calls reserve. */
-export function optimize(data: AppData, today: IsoDate, months: number): Optimization {
+/**
+ * The fewest due-date changes that get within MIN_GAIN of the best possible (checking every combination when that's
+ * practical), every helpful change, the single most useful change, a no-calls reserve and changes-plus-reserve, with a
+ * status that says whether the result is the best possible or limited by the search, the threshold or your limits.
+ */
+export function optimize(data: AppData, today: IsoDate, months: number, opts: { exactLimit?: number } = {}): Optimization {
   const items = optItems(data, today);
-  const search = buildSearch(data, today, months, items);
+  const movableItems = items.filter((i) => i.movable);
+  const cache = new Map<string, Option>();
+  const search = buildSearch(data, today, months, movableItems, { cache });
   const { score } = search;
   const keep = search.keep;
   const current = score(keep);
-  const movable = search.items.map((it, i) => (it.options.length > 1 ? i : -1)).filter((i) => i >= 0);
+  const n = search.items.length;
+  const active = search.items.map((it, i) => (it.useful.length > 1 ? i : -1)).filter((i) => i >= 0);
+  const combinations = active.reduce((p, i) => p * search.items[i].useful.length, 1);
+  const bound = score(search.items.map((it) => it.bestAllowed));
+  let evaluated = 0;
+  const evalScore = (c: number[]) => { evaluated++; return score(c); };
 
-  // Greedy: make the single change that helps most, again and again, while it still helps.
-  let cur = keep.slice();
-  let curScore = current;
-  const path: Array<{ choice: number[]; score: Score }> = [];
-  for (let round = 0; round < MAX_CHANGES; round++) {
-    let best: { choice: number[]; score: Score } | null = null;
-    for (const i of movable) {
-      for (let k = 1; k < search.items[i].options.length; k++) {
-        if (k === cur[i]) continue;
-        const cand = cur.slice();
-        cand[i] = k;
-        const sc = score(cand);
-        if (!best || compareScores(sc, best.score) < 0) best = { choice: cand, score: sc };
+  let method: SearchStatus['method'];
+  let best: Sel = { choice: keep.slice(), score: current };
+  const bestAt: Array<Sel | undefined> = [{ choice: keep.slice(), score: current }];
+  if (combinations <= (opts.exactLimit ?? EXACT_LIMIT)) {
+    // Every combination of the useful options.
+    method = 'exact';
+    const choice = keep.slice();
+    const rec = (k: number) => {
+      if (k === active.length) {
+        const sc = evalScore(choice);
+        if (compareScores(sc, best.score) < 0) best = { choice: choice.slice(), score: sc };
+        const at = bestAt[sc.changes];
+        if (!at || compareScores(sc, at.score) < 0) bestAt[sc.changes] = { choice: choice.slice(), score: sc };
+        return;
       }
+      const i = active[k];
+      for (const o of search.items[i].useful) { choice[i] = o; rec(k + 1); }
+      choice[i] = 0;
+    };
+    rec(0);
+  } else {
+    // Too many: the change that helps most, again and again, then pairs of changes when no single one helps.
+    method = 'search';
+    let cur = keep.slice(), curScore = current;
+    for (let guard = 0; guard < 4 * n + 8; guard++) {
+      let step: Sel | null = null;
+      for (const i of active) for (const o of search.items[i].useful) {
+        if (o === cur[i]) continue;
+        const c = cur.slice(); c[i] = o;
+        const sc = evalScore(c);
+        if (!step || compareScores(sc, step.score) < 0) step = { choice: c, score: sc };
+      }
+      if (!step || comparePrimary(step.score, curScore) >= 0) {
+        step = null;
+        for (let x = 0; x < active.length; x++) for (let y = x + 1; y < active.length; y++) {
+          const i = active[x], j = active[y];
+          for (const oi of search.items[i].useful) for (const oj of search.items[j].useful) {
+            if (oi === cur[i] || oj === cur[j]) continue;
+            const c = cur.slice(); c[i] = oi; c[j] = oj;
+            const sc = evalScore(c);
+            if (!step || compareScores(sc, step.score) < 0) step = { choice: c, score: sc };
+          }
+        }
+        if (!step || comparePrimary(step.score, curScore) >= 0) break;
+      }
+      cur = step.choice;
+      curScore = step.score;
+      const at = bestAt[curScore.changes];
+      if (!at || compareScores(curScore, at.score) < 0) bestAt[curScore.changes] = { choice: cur.slice(), score: curScore };
     }
-    if (!best || comparePrimary(best.score, curScore) >= 0) break;
-    cur = best.choice;
-    curScore = best.score;
-    path.push(best);
-  }
-  // Drop any change a later one made unnecessary.
-  const prune = (choice: number[]): { choice: number[]; score: Score } => {
-    let c = choice.slice();
-    let sc = score(c);
+    best = { choice: cur, score: curScore };
+    // Fewer changes for the same result: drop any change that doesn't change it.
     for (let again = true; again;) {
       again = false;
-      for (const i of movable) {
-        if (c[i] === 0) continue;
-        const cand = c.slice();
-        cand[i] = 0;
-        const s2 = score(cand);
-        if (comparePrimary(s2, sc) <= 0) { c = cand; sc = s2; again = true; }
+      for (const i of active) {
+        if (best.choice[i] === 0) continue;
+        const c = best.choice.slice(); c[i] = 0;
+        const sc = evalScore(c);
+        if (comparePrimary(sc, best.score) <= 0) { best = { choice: c, score: sc }; again = true; }
+      }
+    }
+    // Single changes, for "one change".
+    for (const i of active) for (const o of search.items[i].useful) {
+      if (o === 0) continue;
+      const c = keep.slice(); c[i] = o;
+      const sc = evalScore(c);
+      if (!bestAt[1] || compareScores(sc, bestAt[1].score) < 0) bestAt[1] = { choice: c, score: sc };
+    }
+  }
+
+  // Of the options that leave the result the same, the gentler: less interest, away from paydays, a smaller move.
+  const polish = (sel: Sel): Sel => {
+    let c = sel.choice.slice(), sc = sel.score;
+    for (let i = 0; i < n; i++) {
+      if (c[i] === 0) continue;
+      const it = search.items[i];
+      for (let o = 1; o < it.bestAllowed; o++) {
+        if (o === c[i] || !it.allowedIn[o].length) continue;
+        const cand = c.slice(); cand[i] = o;
+        const s2 = evalScore(cand);
+        if (comparePrimary(s2, sc) <= 0 && compareScores(s2, sc) < 0) { c = cand; sc = s2; }
       }
     }
     return { choice: c, score: sc };
   };
-  // Then drop any change that isn't worth a call (it adds less than MIN_GAIN), the least useful first.
-  const material = (sel: { choice: number[]; score: Score }): { choice: number[]; score: Score } => {
-    let c = sel.choice.slice();
-    let sc = sel.score;
-    for (;;) {
-      let drop: { choice: number[]; score: Score; gain: number } | null = null;
-      for (const i of movable) {
-        if (c[i] === 0) continue;
-        const cand = c.slice();
-        cand[i] = 0;
-        const s2 = score(cand);
-        if (worthIt(sc, s2)) continue;
-        const gain = meanUnassigned(sc) - meanUnassigned(s2);
-        if (!drop || gain < drop.gain) drop = { choice: cand, score: s2, gain };
-      }
-      if (!drop) return { choice: c, score: sc };
-      c = drop.choice;
-      sc = drop.score;
-    }
-  };
-  const tidy = (choice: number[]) => material(prune(choice));
 
-  const recs: Array<{ kind: RecommendationKind; choice: number[]; score: Score }> = [];
-  if (path.length) {
-    const best = tidy(cur);
-    if (best.score.changes > 0 && worthIt(best.score, current)) {
-      // Fewest changes that give the same lowest paycheck and Safety net result.
-      let fewest: { choice: number[]; score: Score } | null = null;
-      for (const step of path) {
-        const p = tidy(step.choice);
-        if (p.score.changes < best.score.changes && Math.abs(p.score.adds - best.score.adds) < 0.01 && p.score.min >= best.score.min - TOL && p.score.below <= best.score.below) { fewest = p; break; }
+  const belowThreshold = comparePrimary(best.score, current) < 0 && !worthIt(best.score, current);
+  let rec: Sel | null = null;
+  if (worthIt(best.score, current)) {
+    if (method === 'exact') {
+      // The fewest changes that come within MIN_GAIN of the best possible, all together.
+      for (let k = 1; k < bestAt.length && !rec; k++) {
+        const at = bestAt[k];
+        if (at && within(at.score, best.score) && worthIt(at.score, current)) rec = at;
       }
-      // The one change that helps most, when the best takes several.
-      const one = path[0] && best.score.changes > 1 ? tidy(path[0].choice) : null;
-      recs.push({ kind: 'best', ...best });
-      if (fewest && !sameChoice(fewest.choice, best.choice) && worthIt(fewest.score, current)) recs.push({ kind: 'fewest', ...fewest });
-      if (one && one.score.changes === 1 && !recs.some((r) => sameChoice(r.choice, one.choice)) && worthIt(one.score, current)) recs.push({ kind: 'one', ...one });
+    } else {
+      // Drop the least useful change while what's left out stays under MIN_GAIN all together.
+      let c = best;
+      for (;;) {
+        let drop: Sel | null = null;
+        for (const i of active) {
+          if (c.choice[i] === 0) continue;
+          const cand = c.choice.slice(); cand[i] = 0;
+          const sc = evalScore(cand);
+          if (within(sc, best.score) && worthIt(sc, current) && (!drop || compareScores(sc, drop.score) < 0)) drop = { choice: cand, score: sc };
+        }
+        if (!drop) break;
+        c = drop;
+      }
+      rec = c;
     }
+    rec = rec ? polish(rec) : null;
   }
+  const all = polish(best);
+  const optimal = method === 'exact' || comparePrimary(best.score, bound) === 0;
 
   const toChanges = (choice: number[], sc: Score): PlannedChange[] => choice.flatMap((k, i) => {
     if (k === 0) return [];
     const it = search.items[i];
     const o = it.options[k];
-    // Every allowed day with the same effect on the whole plan as the suggested one.
+    // Every allowed day that does as well as the suggested one: the same lowest paycheck and Safety net result, and the
+    // same average to the dollar (a loan's days can differ by a little interest).
     const okDays: number[] = [];
-    const tried = new Map<number, boolean>();
-    for (const day of it.item.days) {
-      const at = it.dayToOption.get(day) ?? 0;
-      if (at === 0) continue;
-      if (!tried.has(at)) {
-        const cand = choice.slice();
-        cand[i] = at;
-        tried.set(at, at === k || comparePrimary(score(cand), sc) === 0);
-      }
-      if (tried.get(at)) okDays.push(day);
+    for (let at = 1; at < it.bestAllowed; at++) {
+      if (!it.allowedIn[at].length) continue;
+      let ok = at === k;
+      if (!ok) { const cand = choice.slice(); cand[i] = at; ok = sameResult(evalScore(cand), sc); }
+      if (ok) okDays.push(...it.allowedIn[at]);
     }
     const without = choice.slice();
     without[i] = 0;
-    const w = score(without);
+    const w = evalScore(without);
     const total = (x: Score) => x.sorted.reduce((t, u) => t + u, 0);
-    return [{ ...o.change!, okDays, cost: o.cost, effect: { min: round2(sc.min - w.min), total: round2(total(sc) - total(w)) } }];
+    return [{ ...o.change!, okDays: okDays.sort((a, b) => a - b), cost: o.cost, tight: o.tight, effect: { min: round2(sc.min - w.min), total: round2(total(sc) - total(w)) } }];
   });
 
-  const recommendations: Recommendation[] = recs.map((r) => ({ kind: r.kind, changes: toChanges(r.choice, r.score), score: r.score, reserveAfter: search.reserveNeeded(r.choice) }));
-
-  // No calls at all: keep a reserve in the Bills account instead.
-  const reserveNeeded = search.reserveNeeded(keep);
-  if (reserveNeeded > 0) {
-    const sc = score(keep, reserveNeeded);
-    if (worthIt(sc, current)) {
-      recommendations.push({ kind: 'reserve', changes: [], reserve: { amount: reserveNeeded, from: search.frames[search.reserveFrom].mk }, score: sc, reserveAfter: 0 });
+  const recommendations: Recommendation[] = [];
+  const reserveOnly = search.reserveNeeded(keep);
+  const from = search.frames[search.reserveFrom].mk;
+  if (rec) {
+    const ra = search.reserveNeeded(rec.choice);
+    recommendations.push({ kind: 'best', changes: toChanges(rec.choice, rec.score), score: rec.score, reserveAfter: ra });
+    if (!sameChoice(all.choice, rec.choice) && comparePrimary(all.score, rec.score) < 0) {
+      recommendations.push({ kind: 'all', changes: toChanges(all.choice, all.score), score: all.score, reserveAfter: search.reserveNeeded(all.choice) });
+    }
+    const one = bestAt[1] ? polish(bestAt[1]) : null;
+    if (one && rec.score.changes > 1 && worthIt(one.score, current) && !sameChoice(one.choice, all.choice)) {
+      recommendations.push({ kind: 'one', changes: toChanges(one.choice, one.score), score: one.score, reserveAfter: search.reserveNeeded(one.choice) });
+    }
+    // The changes plus a smaller reserve for the months they can't cover.
+    if (ra > 0 && ra < reserveOnly - 0.005) {
+      const hs = score(rec.choice, ra);
+      if (worthIt(hs, rec.score)) recommendations.push({ kind: 'hybrid', changes: recommendations[0].changes, reserve: { amount: ra, from }, score: hs, reserveAfter: 0 });
     }
   }
-  // Best outcome first; when two leave you equally well off, date changes come before the reserve (they set nothing aside).
-  recommendations.sort((a, b) => comparePrimary(a.score, b.score));
-  return { months, items, current, reserveNeeded, recommendations, search };
+  // No calls at all: keep a reserve in the Bills account instead.
+  if (reserveOnly > 0) {
+    const sc = score(keep, reserveOnly);
+    if (worthIt(sc, current)) recommendations.push({ kind: 'reserve', changes: [], reserve: { amount: reserveOnly, from }, score: sc, reserveAfter: 0 });
+  }
+
+  const status: SearchStatus = {
+    method, combinations, evaluated, optimal, bound, belowThreshold,
+    leftOut: rec && comparePrimary(all.score, rec.score) < 0
+      ? { changes: all.score.changes - rec.score.changes, min: round2(all.score.min - rec.score.min), avg: round2(meanUnassigned(all.score) - meanUnassigned(rec.score)) }
+      : null,
+    limits: [],
+  };
+  // When even the suggested dates leave a paycheck moving more than its even share, check whether your limits hold it back.
+  if (search.overshoot(rec ? rec.choice : keep) >= 1) status.limits = limitsFor(data, today, months, items, rec ? rec.score : current, bound, cache);
+  return { months, items, current, reserveNeeded: reserveOnly, recommendations, search, status };
+}
+
+/**
+ * What your due-date limits and the switch timing could be holding back, as upper bounds: a bill you locked or limited to
+ * some days, if it could move to any day; and payments due within LEAD_DAYS, if they could switch sooner.
+ */
+function limitsFor(data: AppData, today: IsoDate, months: number, items: OptItem[], ref: Score, allowedBound: Score, cache: Map<string, Option>): Limit[] {
+  const out: Limit[] = [];
+  const gain = (sc: Score) => ({ min: round2(sc.min - ref.min), avg: round2(meanUnassigned(sc) - meanUnassigned(ref)) });
+  // Bills and loans you locked or limited to some days, freed to any day (a locked one allows none).
+  const monthly = items
+    .filter((i) => i.day > 0 && i.reason !== 'changing' && i.reason !== 'not-monthly')
+    .map((i) => (i.movable ? i : { ...i, days: [] }));
+  const limited = monthly.filter((i) => !i.movable || i.days.length < 30);
+  if (limited.length) {
+    const free = buildSearch(data, today, months, monthly, { tryDays: (i) => ALL_DAYS.filter((d) => d !== i.day), cache });
+    const allowedBound = free.items.map((it) => it.bestAllowed);
+    const base = free.score(allowedBound);
+    if (worthIt(free.score(free.items.map((it) => it.bestAny)), base)) {
+      for (let j = 0; j < free.items.length; j++) {
+        const it = free.items[j].item;
+        if (!limited.some((l) => l.key === it.key)) continue;
+        const c = allowedBound.slice();
+        c[j] = free.items[j].bestAny;
+        const sc = free.score(c);
+        if (worthIt(sc, base)) out.push({ kind: it.movable ? 'days' : 'fixed', keys: [it.key], names: [it.name], ...gain(sc) });
+      }
+    }
+  }
+  // Payments due within LEAD_DAYS, if they could switch sooner.
+  const soon = plusDays(today, LEAD_DAYS);
+  const near = items.filter((i) => i.movable && firstOld(data, i, plusDays(today, 1), today) < soon);
+  if (near.length) {
+    const quick = buildSearch(data, today, months, items.filter((i) => i.movable), { lead: 1, cache });
+    const sc = quick.score(quick.items.map((it) => it.bestAllowed));
+    if (worthIt(sc, allowedBound)) {
+      out.push({ kind: 'timing', keys: near.map((i) => i.key), names: near.map((i) => i.name), ...gain(sc) });
+    }
+  }
+  return out.sort((a, b) => b.avg - a.avg).slice(0, 3);
 }
 
 export interface OptionChoice {
-  /** What to do: the best date changes, or the reserve when no date change helps. Null: no changes needed. */
+  /** What to do: the suggested date changes, or the reserve when no date change helps. Null: no changes needed. */
   primary: Recommendation | null;
   /** The reserve beside the date changes, when it does as well (same) or better. */
   reserve: { rec: Recommendation; better: boolean } | null;
-  /** Everything else (other date options, or a reserve that does less), for "Other options". */
+  /** The date changes plus a smaller reserve for what they leave. */
+  hybrid: Recommendation | null;
+  /** Everything else (every helpful change, one change, or a reserve that does less), for "Other options". */
   others: Recommendation[];
 }
 
-/** Splits the suggestions into the one to act on, the reserve alternative and the rest. */
+/** Splits the suggestions into the one to act on, the reserve and changes-plus-reserve alternatives, and the rest. */
 export function chooseOptions(recs: Recommendation[]): OptionChoice {
-  const dates = recs.filter((r) => r.kind !== 'reserve').sort((a, b) => compareScores(a.score, b.score));
+  const best = recs.find((r) => r.kind === 'best') ?? null;
   const res = recs.find((r) => r.kind === 'reserve') ?? null;
-  const primary = dates[0] ?? res;
-  const others = dates.slice(1);
+  const primary = best ?? res;
+  const others = recs.filter((r) => r.kind === 'all' || r.kind === 'one');
   let reserve: OptionChoice['reserve'] = null;
   if (res && primary && primary !== res) {
     const c = comparePrimary(res.score, primary.score);
     if (c <= 0) reserve = { rec: res, better: c < 0 };
     else others.push(res);
   }
-  return { primary, reserve, others };
+  return { primary, reserve, hybrid: best ? recs.find((r) => r.kind === 'hybrid') ?? null : null, others };
 }
 
 /** How a reserve gets into the Bills account on the 1st it starts. */

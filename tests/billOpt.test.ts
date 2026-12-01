@@ -171,8 +171,8 @@ describe('Bill Optimization', () => {
     expect(by('bill:kids')).toMatchObject({ movable: false, reason: 'not-monthly' });
     expect(by('bill:gym').days).toEqual([1, 2, 3, 25, 26, 27, 28, 29, 30, 31]);
     expect(by('loan:car')).toMatchObject({ movable: true, day: 25, amount: 1100 });
-    expect(by('bill:ins').days).toHaveLength(27); // 1–28 except the 21st it's on now
-    expect(allowedDays()).toHaveLength(28);
+    expect(by('bill:ins').days).toHaveLength(30); // any day except the 21st it's on now
+    expect(allowedDays()).toHaveLength(31);
     expect(allowedDays({ from: 30, to: 2 })).toEqual([1, 2, 30, 31]);
   });
 
@@ -197,10 +197,10 @@ describe('Bill Optimization', () => {
     expect(best.changes).toHaveLength(1);
     const c = best.changes[0];
     expect(c).toMatchObject({ key: 'loan:car', fromDay: 25, from: '2026-12-25' });
-    // Any day from the 1st to the 12th works the same; the suggestion is the smallest move.
-    expect(c.okDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    expect(c).toMatchObject({ toDay: 1, to: '2027-01-01', shift: 7 });
-    expect(c.cost).toBeGreaterThan(0); // a week more of daily interest, once
+    // Any day from the 29th to the 12th works the same; the 29th is suggested because it costs the least interest.
+    expect(c.okDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 29, 30, 31]);
+    expect(c).toMatchObject({ toDay: 29, to: '2026-12-29', shift: 4 });
+    expect(c.cost).toBeGreaterThan(0); // four more days of daily interest, once
     const after = measure(recommendationData(d, best), TODAY, 12);
     expect(after.unassignedMin).toBeGreaterThan(before.unassignedMin);
     expect(after.below).toBe(0);
@@ -290,7 +290,7 @@ describe('Bill Optimization', () => {
         expect(sc.sorted).toEqual(m.periods.map((p) => p.unassigned).sort((a, b) => a - b));
       };
       check(s.keep);
-      for (let t = 0; t < 12; t++) check(s.items.map((it) => (rnd() < 0.4 ? Math.floor(rnd() * it.options.length) : 0)));
+      for (let t = 0; t < 12; t++) check(s.items.map((it) => (rnd() < 0.4 ? Math.floor(rnd() * it.bestAllowed) : 0)));
       check(s.keep, 250);
     }
   });
@@ -321,7 +321,7 @@ describe('Bill Optimization', () => {
     let seed = 11;
     const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
     for (let t = 0; t < 10; t++) {
-      const changes = s.items.flatMap((it) => { const k = Math.floor(rnd() * it.options.length); return k ? [it.options[k].change!] : []; });
+      const changes = s.items.flatMap((it) => { const k = Math.floor(rnd() * it.bestAllowed); return k ? [it.options[k].change!] : []; });
       expect(equalWithin(withPlan(d, changes))).toBe(true);
     }
     // Dates aren't used to flatten months: a month with five Mondays of childcare still moves more than one with four.
@@ -334,10 +334,11 @@ describe('Bill Optimization', () => {
     const best = optimize(d, TODAY, 12).recommendations.find((r) => r.kind === 'best')!;
     const after = recommendationData(d, best);
     const chk = switchCheck(d, after, best.changes[0], TODAY, 12);
-    expect(chk).toMatchObject({ sameCount: true, off: [], lastOld: null, firstNew: '2027-01-01' });
+    expect(chk).toMatchObject({ sameCount: true, off: [], lastOld: null, firstNew: '2026-12-29' });
     // A switch that pays twice in one cycle is caught.
-    const twice = withPlan(d, [{ ...best.changes[0], from: '2027-01-25', to: '2027-01-01' }]);
-    const bad = switchCheck(d, twice, { ...best.changes[0], from: '2027-01-25', to: '2027-01-01' }, TODAY, 12);
+    const early = { key: 'loan:car', kind: 'loan' as const, id: 'car', name: 'Car loan', fromDay: 25, toDay: 1, from: '2027-01-25', to: '2027-01-01', shift: -24 };
+    const twice = withPlan(d, [early]);
+    const bad = switchCheck(d, twice, early, TODAY, 12);
     expect(bad.sameCount).toBe(false);
     expect(bad.off[0]).toMatchObject({ cycle: '2026-12-13', before: 1, after: 2 });
     expect(bad.lastOld).toBe('2026-12-25');
@@ -445,7 +446,7 @@ describe('what Bill Optimization recommends', () => {
     expect(Math.max(...p.map((x) => x.extra))).toBeLessThan(MIN_GAIN);
     const o = optimize(d, TODAY, 12);
     expect(o.recommendations).toEqual([]);
-    expect(chooseOptions(o.recommendations)).toEqual({ primary: null, reserve: null, others: [] });
+    expect(chooseOptions(o.recommendations)).toEqual({ primary: null, reserve: null, hybrid: null, others: [] });
   });
 
   it('puts the date changes first, and the reserve beside them when it does as well or better', () => {
@@ -487,3 +488,167 @@ describe('what Bill Optimization recommends', () => {
     expect(round2(f2.fromExtra + f2.add)).toBe(next.amount);
   });
 });
+
+describe('how thoroughly it searches', () => {
+  /** Every combination of every real option (no pruning), for comparing with the optimizer. */
+  const bruteForce = (d: AppData, months = 12) => {
+    const s = buildSearch(d, TODAY, months);
+    const choice = s.keep.slice();
+    let best: { score: ReturnType<typeof s.score>; choice: number[] } | null = null;
+    const rec = (k: number) => {
+      if (k === s.items.length) {
+        const sc = s.score(choice);
+        if (!best || comparePrimary(sc, best.score) < 0) best = { score: sc, choice: choice.slice() };
+        return;
+      }
+      for (let o = 0; o < s.items[k].bestAllowed; o++) { choice[k] = o; rec(k + 1); }
+      choice[k] = 0;
+    };
+    rec(0);
+    return best!;
+  };
+  /** Only these bills (and maybe the loan) can move. */
+  const only = (d: AppData, ids: string[], loan = false) => {
+    for (const b of d.bills) if (!ids.includes(b.id)) b.dueFlex = { fixed: true };
+    if (!loan) d.debts[0].dueFlex = { fixed: true };
+    return d;
+  };
+
+  it('checks every combination when it can, and that matches trying every option of every bill', () => {
+    const d = only(data(), ['stream', 'gym', 'ins'], true);
+    const o = optimize(d, TODAY, 12);
+    expect(o.status).toMatchObject({ method: 'exact', optimal: true });
+    expect(o.status.evaluated).toBeGreaterThan(0);
+    const bf = bruteForce(d);
+    const all = o.recommendations.find((r) => r.kind === 'all') ?? o.recommendations.find((r) => r.kind === 'best')!;
+    expect(comparePrimary(all.score, bf.score)).toBe(0);
+    // Nothing beats the upper bound, and the result reaches it.
+    expect(comparePrimary(bf.score, o.status.bound)).toBeGreaterThanOrEqual(0);
+    expect(comparePrimary(all.score, o.status.bound)).toBe(0);
+  });
+
+  it('falls back to a step-by-step search for big problems and still proves the best when it reaches the bound', () => {
+    const d = data();
+    const exact = optimize(d, TODAY, 12);
+    const step = optimize(d, TODAY, 12, { exactLimit: 1 });
+    expect(step.status.method).toBe('search');
+    expect(step.status.optimal).toBe(true);
+    const pick = (o: typeof exact) => o.recommendations.find((r) => r.kind === 'best')!;
+    expect(pick(step).changes.map((c) => [c.key, c.toDay])).toEqual(pick(exact).changes.map((c) => [c.key, c.toDay]));
+    expect(comparePrimary(pick(step).score, pick(exact).score)).toBe(0);
+  });
+
+  it('applies the $10 threshold to the changes left out all together, not one bill at a time', () => {
+    // Two small bills move the paychecks less than $10 each, but more than $10 together: both are suggested.
+    const both = only(data(), ['stream', 'gym']);
+    both.settings.pocket.minimumSurvival = 0;
+    both.bills.find((b) => b.id === 'stream')!.amount = 8;
+    both.bills.find((b) => b.id === 'gym')!.amount = 7;
+    const o = optimize(both, TODAY, 12);
+    const best = o.recommendations.find((r) => r.kind === 'best')!;
+    expect(best.changes.map((c) => c.key).sort()).toEqual(['bill:gym', 'bill:stream']);
+    for (const c of best.changes) expect(c.effect.min).toBeLessThan(MIN_GAIN);
+    // Together they add less than $10: neither is suggested, and that's what it says.
+    const small = only(data(), ['stream', 'gym']);
+    small.settings.pocket.minimumSurvival = 0;
+    small.bills.find((b) => b.id === 'stream')!.amount = 4;
+    small.bills.find((b) => b.id === 'gym')!.amount = 3;
+    const o2 = optimize(small, TODAY, 12);
+    expect(o2.recommendations.filter((r) => r.kind !== 'reserve')).toEqual([]);
+    expect(o2.status.belowThreshold).toBe(true);
+    // A small extra change on top of a big one is left out, and reported as left out.
+    const extra = data();
+    extra.settings.pocket.minimumSurvival = 0;
+    extra.bills.push({ id: 'tiny', name: 'Tiny', amount: 3, rule: { type: 'monthly_dom', dom: 22 } });
+    extra.debts[0].minPayment = 1240; // a bigger car payment, so the tiny bill would still matter a little after it moves
+    const o3 = optimize(extra, TODAY, 12);
+    const b3 = o3.recommendations.find((r) => r.kind === 'best')!;
+    expect(b3.changes.map((c) => c.key)).toEqual(['loan:car']);
+    if (o3.status.leftOut) {
+      expect(o3.status.leftOut.changes).toBe(1);
+      expect(Math.max(o3.status.leftOut.min, o3.status.leftOut.avg)).toBeLessThan(MIN_GAIN);
+      expect(o3.recommendations.find((r) => r.kind === 'all')!.changes.map((c) => c.key).sort()).toEqual(['bill:tiny', 'loan:car']);
+    }
+  });
+
+  it('has no limit on the number of changes', () => {
+    const d = only(data(), []);
+    d.settings.pocket.minimumSurvival = 0;
+    for (let i = 0; i < 10; i++) d.bills.push({ id: `sub${i}`, name: `Subscription ${i}`, amount: 20, rule: { type: 'monthly_dom', dom: 14 + i } });
+    const o = optimize(d, TODAY, 12);
+    const best = o.recommendations.find((r) => r.kind === 'best')!;
+    expect(best.changes.length).toBeGreaterThan(8);
+    expect(o.status.optimal).toBe(true);
+  });
+
+  it('tries the 29th to the 31st, which fall on the last day of shorter months, unless the company limits the days', () => {
+    const d = data();
+    const car = optItems(d, TODAY).find((i) => i.key === 'loan:car')!;
+    const to31 = withPlan(d, [planChange(d, car, 31, TODAY)]);
+    const dates = paymentDatesFor(to31, '2027-02', '2027-04');
+    expect(dates).toEqual(['2027-02-28', '2027-03-31', '2027-04-30']);
+    // Limited to the 1st–28th: a day in the 1st–12th instead, which costs more interest than the 29th.
+    const limited = data();
+    limited.debts[0].dueFlex = { from: 1, to: 28 };
+    const c1 = optimize(limited, TODAY, 12).recommendations.find((r) => r.kind === 'best')!.changes[0];
+    const c29 = optimize(data(), TODAY, 12).recommendations.find((r) => r.kind === 'best')!.changes[0];
+    expect(c1.toDay).toBeLessThanOrEqual(12);
+    expect(c1.okDays.every((x) => x <= 28)).toBe(true);
+    expect(c29.toDay).toBe(29);
+    expect(c1.cost).toBeGreaterThan(c29.cost);
+  });
+
+  it('offers changes plus a smaller reserve when the changes alone fall short', () => {
+    // The car and insurance can't move; streaming and the gym ($40) can't cover the car's $140 a paycheck alone.
+    const d = only(data(), ['stream', 'gym']);
+    d.settings.pocket.minimumSurvival = 0;
+    const o = optimize(d, TODAY, 12);
+    const best = o.recommendations.find((r) => r.kind === 'best')!;
+    const hybrid = o.recommendations.find((r) => r.kind === 'hybrid')!;
+    const alone = o.recommendations.find((r) => r.kind === 'reserve')!;
+    expect(best.reserveAfter).toBeGreaterThan(0);
+    expect(hybrid.reserve!.amount).toBe(best.reserveAfter);
+    expect(hybrid.reserve!.amount).toBeLessThan(alone.reserve!.amount);
+    expect(hybrid.changes.map((c) => c.key)).toEqual(best.changes.map((c) => c.key));
+    // Same result as the bigger reserve alone: every month moves an even share.
+    expect(comparePrimary(hybrid.score, alone.score)).toBe(0);
+    const e = engine(recommendationData(d, hybrid));
+    for (let i = 0; i < 12; i++) { const p = e.plan(addMonthsKey('2026-12', i)); expect(p.billsPerPaycheck).toBe(p.nominalBillsPerPaycheck); }
+    expect(chooseOptions(o.recommendations).hybrid).toBe(hybrid);
+    // Both paychecks in a month still move the same amount.
+    expect(measure(recommendationData(d, hybrid), TODAY, 12).equalMoves).toBe(true);
+  });
+
+  it('says when your limits hold it back: a fixed bill, limited days, or a payment due too soon to switch', () => {
+    // With the car and insurance fixed, the small bills left can't cover it: both limits are named, with what they'd add.
+    const fixed = only(data(), ['stream', 'gym']);
+    const lf = optimize(fixed, TODAY, 12).status.limits;
+    const car = lf.find((l) => l.keys[0] === 'loan:car')!, ins = lf.find((l) => l.keys[0] === 'bill:ins')!;
+    expect(car).toMatchObject({ kind: 'fixed', names: ['Car loan'] });
+    expect(ins).toMatchObject({ kind: 'fixed', names: ['Insurance'] });
+    expect(car.avg).toBeGreaterThan(MIN_GAIN);
+    const days = only(data(), ['stream', 'gym'], true);
+    days.debts[0].dueFlex = { from: 15, to: 28 };
+    expect(optimize(days, TODAY, 12).status.limits.find((l) => l.keys[0] === 'loan:car')).toMatchObject({ kind: 'days' });
+    // Only the car is fixed, but the other bills cover it: nothing held back, so no limits.
+    const covered = data();
+    covered.debts[0].dueFlex = { fixed: true };
+    expect(optimize(covered, TODAY, 12).status.limits).toEqual([]);
+    expect(optimize(data(), TODAY, 12).status.limits).toEqual([]);
+    // Two weeks into December the car's Dec 20 payment is too close to switch; January's can.
+    const soon = data();
+    soon.debts[0].dueDay = 20;
+    soon.debts[0].payments[0].date = '2026-11-20';
+    const late = '2026-12-16';
+    const o = optimize(soon, late, 12);
+    expect(o.recommendations.find((r) => r.kind === 'best')!.changes[0]).toMatchObject({ key: 'loan:car', from: '2027-01-20' });
+    expect(o.status.limits.find((l) => l.kind === 'timing')).toMatchObject({ keys: expect.arrayContaining(['loan:car']) });
+  });
+});
+
+function paymentDatesFor(d: AppData, fromMk: string, toMk: string) {
+  const e = new PlanEngine(d, { today: TODAY, fixes: ALL_FIXES });
+  const out: string[] = [];
+  for (let mk = fromMk; mk <= toMk; mk = addMonthsKey(mk, 1)) for (const [ms, list] of e.core(mk).occ) for (const o of list) if (o.debtId === 'car') out.push(isoDate(ms));
+  return out.sort();
+}
