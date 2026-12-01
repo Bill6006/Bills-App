@@ -5,7 +5,8 @@ import { upgradeData } from '../src/data/upgrade';
 import { addMonthsKey, isoDate, parseISOToMs } from '../src/engine/dates';
 import {
   allowedDays, applyChange, buildSearch, chooseOptions, comparePrimary, cycleStart, describeDays, measure, MIN_GAIN, optimize, optItems,
-  payPeriodBills, pendingSwitches, pinches, planChange, recommendationData, reserveFunding, reserveStartMonth, switchCheck, undoChange, withPlan,
+  payPeriodBills, pendingSwitches, pinches, planChange, recommendationData, reserveFunding, reserveStartMonth, setAsideIn, shortfall, switchCheck, totalWith,
+  undoChange, withPlan,
 } from '../src/engine/billOpt';
 import { round2 } from '../src/engine/money';
 import { catchUpAutoPay, debtBillsForMonth, missedDueDates, nextDueFor, payoffSchedule } from '../src/engine/loans';
@@ -197,10 +198,12 @@ describe('Bill Optimization', () => {
     expect(best.changes).toHaveLength(1);
     const c = best.changes[0];
     expect(c).toMatchObject({ key: 'loan:car', fromDay: 25, from: '2026-12-25' });
-    // Any day from the 29th to the 12th works the same; the 29th is suggested because it costs the least interest.
+    // Any day from the 29th to the 12th works the same. The 2nd is suggested: the earliest that isn't on or right after a
+    // payday in any month (a Feb 28 payday puts the 1st right after one). The 29th costs less interest and is offered too.
     expect(c.okDays).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 29, 30, 31]);
-    expect(c).toMatchObject({ toDay: 29, to: '2026-12-29', shift: 4 });
-    expect(c.cost).toBeGreaterThan(0); // four more days of daily interest, once
+    expect(c).toMatchObject({ toDay: 2, to: '2027-01-02', shift: 8, tight: 0 });
+    expect(c.cost).toBeGreaterThan(0); // eight more days of daily interest, once
+    expect(c.cheaper).toMatchObject({ day: 29, to: '2026-12-29' });
     const after = measure(recommendationData(d, best), TODAY, 12);
     expect(after.unassignedMin).toBeGreaterThan(before.unassignedMin);
     expect(after.below).toBe(0);
@@ -334,7 +337,7 @@ describe('Bill Optimization', () => {
     const best = optimize(d, TODAY, 12).recommendations.find((r) => r.kind === 'best')!;
     const after = recommendationData(d, best);
     const chk = switchCheck(d, after, best.changes[0], TODAY, 12);
-    expect(chk).toMatchObject({ sameCount: true, off: [], lastOld: null, firstNew: '2026-12-29' });
+    expect(chk).toMatchObject({ sameCount: true, off: [], lastOld: null, firstNew: '2027-01-02' });
     // A switch that pays twice in one cycle is caught.
     const early = { key: 'loan:car', kind: 'loan' as const, id: 'car', name: 'Car loan', fromDay: 25, toDay: 1, from: '2027-01-25', to: '2027-01-01', shift: -24 };
     const twice = withPlan(d, [early]);
@@ -446,29 +449,33 @@ describe('what Bill Optimization recommends', () => {
     expect(Math.max(...p.map((x) => x.extra))).toBeLessThan(MIN_GAIN);
     const o = optimize(d, TODAY, 12);
     expect(o.recommendations).toEqual([]);
-    expect(chooseOptions(o.recommendations)).toEqual({ primary: null, reserve: null, hybrid: null, others: [] });
+    expect(chooseOptions(o.recommendations)).toEqual({ primary: null, alternatives: [], others: [] });
   });
 
-  it('puts the date changes first, and the reserve beside them when it does as well or better', () => {
+  it('recommends the most practical of the options that do best, and shows the others that do as well', () => {
     const same = chooseOptions(optimize(data(), TODAY, 12).recommendations);
+    // One call and nothing set aside beats one reserve of a few hundred dollars for the same result.
     expect(same.primary?.kind).toBe('best');
     expect(same.primary?.changes.map((c) => c.key)).toEqual(['loan:car']);
-    expect(same.reserve).toMatchObject({ rec: { kind: 'reserve' }, better: false });
-    // Only small bills can move, and they can't cover it all: the reserve does better and says so.
+    expect(same.alternatives).toEqual([{ rec: expect.objectContaining({ kind: 'reserve' }), relation: 'same' }]);
     const partial = data();
     partial.debts[0].dueFlex = { fixed: true };
     partial.bills.find((b) => b.id === 'ins')!.dueFlex = { fixed: true };
+    // Only small bills can move, and they can't cover it all: the reserve does better, with no calls, so it's recommended.
+    // The bills plus a smaller reserve do as well; the bills alone fall short and wait under More options.
     const p = chooseOptions(optimize(partial, TODAY, 12).recommendations);
-    expect(p.primary?.kind).not.toBe('reserve');
-    expect(p.primary!.changes.every((c) => ['bill:gym', 'bill:stream'].includes(c.key))).toBe(true);
-    expect(p.reserve?.better).toBe(true);
+    expect(p.primary?.kind).toBe('reserve');
+    expect(p.alternatives).toEqual([{ rec: expect.objectContaining({ kind: 'hybrid' }), relation: 'same' }]);
+    const alone = p.others.find((o) => o.rec.kind === 'best')!;
+    expect(alone.relation).toBe('less');
+    expect(alone.rec.changes.every((c) => ['bill:gym', 'bill:stream'].includes(c.key))).toBe(true);
     // Nothing can move: the reserve is the recommendation itself.
     const locked = data();
     for (const b of locked.bills) b.dueFlex = { fixed: true };
     locked.debts[0].dueFlex = { fixed: true };
     const l = chooseOptions(optimize(locked, TODAY, 12).recommendations);
     expect(l.primary?.kind).toBe('reserve');
-    expect(l.reserve).toBeNull();
+    expect(l.alternatives).toEqual([]);
   });
 
   it('says where a reserve comes from on the 1st it starts', () => {
@@ -486,6 +493,27 @@ describe('what Bill Optimization recommends', () => {
     const f2 = reserveFunding(now, measure(withPlan(d, [], next), TODAY, 12), next);
     expect(f2.on).toBe('2027-01-01');
     expect(round2(f2.fromExtra + f2.add)).toBe(next.amount);
+  });
+
+  it("doesn't count money set aside for a reserve as a shortfall, or as money lost", () => {
+    const d = data();
+    const now = measure(d, TODAY, 12);
+    // Starting this month, it's set aside today, before the months counted: nothing to separate out.
+    const rec = optimize(d, TODAY, 12).recommendations.find((r) => r.kind === 'reserve')!;
+    const here = measure(recommendationData(d, rec), TODAY, 12);
+    expect(setAsideIn(now, here, rec.reserve)).toEqual({ kept: 0, add: 0 });
+    expect(shortfall(now, here, rec.reserve)).toBe(0);
+    expect(totalWith(now, here, rec.reserve)).toBeCloseTo(totalWith(now, now), 2);
+    // Starting next month, its 1st falls inside the months counted. A reserve bigger than what Bills returns that day needs
+    // money moved in; that isn't a bill that needed money, and the money is still yours: the totals stay the same.
+    const next = { amount: 1000, from: '2027-01' };
+    const later = measure(withPlan(d, [], next), TODAY, 12);
+    const p = setAsideIn(now, later, next);
+    expect(round2(p.kept + p.add)).toBe(next.amount);
+    expect(p.add).toBeGreaterThan(0);
+    expect(later.added).toBeGreaterThan(now.added);
+    expect(shortfall(now, later, next)).toBe(now.added);
+    expect(totalWith(now, later, next)).toBeCloseTo(totalWith(now, now), 2);
   });
 });
 
@@ -587,15 +615,22 @@ describe('how thoroughly it searches', () => {
     const to31 = withPlan(d, [planChange(d, car, 31, TODAY)]);
     const dates = paymentDatesFor(to31, '2027-02', '2027-04');
     expect(dates).toEqual(['2027-02-28', '2027-03-31', '2027-04-30']);
-    // Limited to the 1st–28th: a day in the 1st–12th instead, which costs more interest than the 29th.
+    // Any day: the 29th–31st work as well as the 1st–12th. The suggestion keeps a buffer after payday (the 2nd), and the
+    // 29th, on payday, is offered beside it with the interest it would save.
+    const any = optimize(data(), TODAY, 12).recommendations.find((r) => r.kind === 'best')!.changes[0];
+    expect(any.toDay).toBe(2);
+    expect(any.tight).toBe(0);
+    expect(any.okDays).toEqual(expect.arrayContaining([29, 30, 31]));
+    expect(any.cheaper).toMatchObject({ day: 29, tight: 12 });
+    expect(any.cheaper!.cost).toBeLessThan(any.cost);
+    expect(any.cheaper!.saves).toBeCloseTo(any.cost - any.cheaper!.cost, 2);
+    // Limited to the 1st–28th: none of those days are offered, not even as the cheaper one.
     const limited = data();
     limited.debts[0].dueFlex = { from: 1, to: 28 };
     const c1 = optimize(limited, TODAY, 12).recommendations.find((r) => r.kind === 'best')!.changes[0];
-    const c29 = optimize(data(), TODAY, 12).recommendations.find((r) => r.kind === 'best')!.changes[0];
     expect(c1.toDay).toBeLessThanOrEqual(12);
     expect(c1.okDays.every((x) => x <= 28)).toBe(true);
-    expect(c29.toDay).toBe(29);
-    expect(c1.cost).toBeGreaterThan(c29.cost);
+    expect(c1.cheaper?.day ?? 1).toBeLessThanOrEqual(28);
   });
 
   it('offers changes plus a smaller reserve when the changes alone fall short', () => {
@@ -614,7 +649,10 @@ describe('how thoroughly it searches', () => {
     expect(comparePrimary(hybrid.score, alone.score)).toBe(0);
     const e = engine(recommendationData(d, hybrid));
     for (let i = 0; i < 12; i++) { const p = e.plan(addMonthsKey('2026-12', i)); expect(p.billsPerPaycheck).toBe(p.nominalBillsPerPaycheck); }
-    expect(chooseOptions(o.recommendations).hybrid).toBe(hybrid);
+    // The reserve alone does just as well with no calls, so it's recommended; the hybrid sits beside it as the same result.
+    const pick = chooseOptions(o.recommendations);
+    expect(pick.primary).toBe(alone);
+    expect(pick.alternatives).toContainEqual({ rec: hybrid, relation: 'same' });
     // Both paychecks in a month still move the same amount.
     expect(measure(recommendationData(d, hybrid), TODAY, 12).equalMoves).toBe(true);
   });

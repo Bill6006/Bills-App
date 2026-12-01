@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   allowedDays, chooseOptions, describeDays, dueDayLabel, measure, MIN_GAIN, optimize, payPeriodBills, pendingSwitches, pinches,
-  recommendationData, reserveFunding, switchCheck, undoChange,
-  type Metrics, type OptItem, type Optimization, type PeriodBills, type Pinch, type PlannedChange, type Recommendation, type SwitchCheck,
+  recommendationData, reserveFunding, shortfall, switchCheck, totalWith, undoChange,
+  type Metrics, type OptItem, type Optimization, type PeriodBills, type Pinch, type PlannedChange, type Recommendation, type Relation, type SwitchCheck,
 } from '../../../engine/billOpt';
-import { fmtMedium, fmtMonthLong, fmtShort, isoDate, parseISOToMs, type IsoDate } from '../../../engine/dates';
+import { fmtMedium, fmtMonthLong, fmtShort, isoDate } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import type { AppData } from '../../../engine/types';
 import { unassignedImpact } from '../../../state/impact';
@@ -14,15 +14,12 @@ import { ImpactPreview } from '../../components/ImpactPreview';
 import { Sheet } from '../../components/Sheet';
 import { Chip, Note } from '../../components/bits';
 import { Segmented } from '../../components/controls';
-import { IconAlert, IconCheckCircle, IconChevronRight } from '../../icons';
+import { IconCheckCircle, IconChevronRight } from '../../icons';
 import { PlanHeader } from './common';
 import { openConfirmChange, openConfirmReserve, openDueFlex } from './BillOptSheets';
+import { BeforeAfterBars, Disclosure, Fold, fundingText, GainHero, Line, MetricList, Tiles, gains, joinAnd, plural, shortIso } from './BillOptParts';
 
 const dayName = dueDayLabel;
-/** "a, b and c". */
-const joinAnd = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-const short = (iso: IsoDate) => fmtShort(parseISOToMs(iso));
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 type RecView = { rec: Recommendation; after: AppData; metrics: Metrics; checks: SwitchCheck[] };
 
@@ -36,7 +33,7 @@ export interface OptView {
   pinches: Pinch[];
 }
 
-export function computeView(data: AppData, today: IsoDate, months: number): OptView {
+export function computeView(data: AppData, today: string, months: number): OptView {
   const opt = optimize(data, today, months);
   const current = measure(data, today, months);
   const recs = opt.recommendations.map((rec) => {
@@ -46,29 +43,39 @@ export function computeView(data: AppData, today: IsoDate, months: number): OptV
   return { months, opt, current, recs, periods: payPeriodBills(data, today, 4), pinches: pinches(data, today, months) };
 }
 
-/** What a suggestion does for your paychecks: more Unassigned on average and at most, and the lowest before → after. */
-function gains(now: Metrics, after: Metrics) {
-  const per = after.periods.map((p, i) => round2(p.unassigned - (now.periods[i]?.unassigned ?? p.unassigned)));
-  return {
-    avg: round2(after.unassignedAvg - now.unassignedAvg),
-    max: per.length ? Math.max(...per) : 0,
-    lowest: round2(after.unassignedMin - now.unassignedMin),
-    below: now.below - after.below,
-  };
+/** What a suggestion asks of you, as a title: "Move Car loan to the 2nd", "Keep $150 in the Bills account". */
+function titleOf(rec: Recommendation): string {
+  const n = rec.changes.length;
+  const dates = n === 1 ? `Move ${rec.changes[0].name} to the ${dayName(rec.changes[0].toDay)}` : `Move ${plural(n, 'due date')}`;
+  if (rec.reserve && n) return `${dates} and keep ${fmtMoney(rec.reserve.amount)} in Bills`;
+  if (rec.reserve) return `Keep ${fmtMoney(rec.reserve.amount)} in the Bills account`;
+  return dates;
 }
 
-/** The one-line result: "Keep $217.13 more per paycheck". */
-function headline(now: Metrics, after: Metrics): string {
-  const g = gains(now, after);
-  if (g.avg >= MIN_GAIN - 0.005) return `Keep ${fmtMoney(g.avg)} more per paycheck`;
-  if (g.lowest >= MIN_GAIN - 0.005) return `Raise your lowest paycheck by ${fmtMoney(g.lowest)}`;
-  if (g.below > 0) return `${plural(g.below, 'fewer paycheck')} under your Safety net`;
-  return `Keep ${fmtMoney(g.avg)} more per paycheck`;
+/** What it takes, in one line: calls, money set aside, and (unless the trade-offs say it) interest. */
+function effortLine(rec: Recommendation, withCost = true): string {
+  const calls = rec.changes.length;
+  const cost = round2(rec.changes.reduce((t, c) => t + Math.max(0, c.cost), 0));
+  return [
+    calls ? plural(calls, 'call') : 'No calls',
+    rec.reserve ? `${fmtMoney(rec.reserve.amount)} set aside in Bills` : 'nothing set aside',
+    ...(withCost ? [cost >= 0.5 ? `about ${fmtMoney(cost)} interest` : 'no interest'] : []),
+  ].join(' · ');
 }
 
-const KIND_LABEL: Record<Recommendation['kind'], string> = { best: 'Suggested changes', all: 'Every helpful change', one: 'One date change', hybrid: 'Changes plus a reserve', reserve: 'Smoothing reserve' };
+/** The changes in one line, grouped by new day: "Gym, Streaming, Insurance and 3 more → the 2nd". */
+function changesLine(rec: Recommendation): string {
+  const byDay = new Map<number, string[]>();
+  for (const c of rec.changes) byDay.set(c.toDay, [...(byDay.get(c.toDay) ?? []), c.name]);
+  return [...byDay].map(([day, names]) => {
+    const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names;
+    return `${joinAnd(shown)} → the ${dayName(day)}`;
+  }).join('; ');
+}
 
-/** Plan › Bill Optimization: what to do first, everything else folded away. */
+const RELATION_LABEL: Record<Relation, string> = { better: 'Better result', same: 'Same result', less: 'Smaller gain' };
+
+/** Plan › Bill Optimization: the result first, what to do next, everything else folded away. */
 export function BillOptPage() {
   const data = useActive();
   const today = useStore((s) => s.today);
@@ -94,7 +101,7 @@ export function BillOptPage() {
       <PlanHeader title="Bill Optimization" action={picker} />
       {pending.length > 0 && <PendingCard pending={pending} />}
       {!v ? (
-        <section className="card"><p className="sub">Checking {months} months of paydays…</p></section>
+        <section className="card"><p className="ob-text">Checking {months} months of paydays…</p></section>
       ) : !v.current.periods.length || !(data.settings.pay.paycheckCap > 0) ? (
         <Note tone="info">Add your paycheck under Plan › Income first. Bill Optimization works out how your bills fall on each payday.</Note>
       ) : (
@@ -106,309 +113,205 @@ export function BillOptPage() {
 
 function Results({ v, stale }: { v: OptView; stale: boolean }) {
   const pick = chooseOptions(v.recs.map((r) => r.rec));
-  const viewOf = (rec: Recommendation | null | undefined) => (rec ? v.recs.find((r) => r.rec === rec) ?? null : null);
-  const primary = viewOf(pick.primary);
-  const alt = pick.reserve ? viewOf(pick.reserve.rec) : null;
-  const hybrid = viewOf(pick.hybrid);
-  const others = pick.others.map(viewOf).filter((x): x is RecView => !!x);
+  const viewOf = (rec: Recommendation) => v.recs.find((r) => r.rec === rec)!;
+  const primary = pick.primary ? viewOf(pick.primary) : null;
   return (
-    <div className={`opt-body${stale ? ' is-stale' : ''}`}>
-      {primary ? <Verdict r={primary} v={v} hybrid={hybrid} /> : <NoChanges v={v} />}
-      {alt && pick.reserve && <ReserveAlt r={alt} v={v} better={pick.reserve.better} />}
+    <div className={`ob-body${stale ? ' is-stale' : ''}`}>
+      {primary ? <ResultHero r={primary} v={v} /> : <NoChangeHero v={v} />}
+      {primary && <RecCard r={primary} v={v} />}
+      {pick.alternatives.length > 0 && (
+        <>
+          <h2 className="ob-section">Other ways to get {pick.alternatives.every((a) => a.relation === 'same') ? 'the same result' : 'there'}</h2>
+          {pick.alternatives.map((a) => <RecCard key={a.rec.kind} r={viewOf(a.rec)} v={v} relation={a.relation} />)}
+        </>
+      )}
+      <h2 className="ob-section">More detail</h2>
       {primary && (
-        <Disclosure title="Before and after" sub={`${v.months} months, ${plural(v.current.periods.length, 'paycheck')}`}>
-          <Comparison r={primary} v={v} />
+        <Disclosure title="Before and after" sub={`${v.months} months · ${plural(v.current.periods.length, 'paycheck')}`}>
+          <MetricList now={v.current} after={primary.metrics} cost={primary.rec.changes.reduce((t, c) => t + c.cost, 0)} reserve={primary.rec.reserve} />
         </Disclosure>
       )}
-      <Disclosure title="How your bills fall" sub={`Next ${plural(v.periods.length, 'paycheck')}`}>
+      <Disclosure title="How your bills fall" sub={`Your next ${plural(v.periods.length, 'paycheck')}`}>
         <NextPaychecks periods={v.periods} pinches={v.pinches} months={v.months} />
       </Disclosure>
-      {others.length > 0 && (
-        <Disclosure title="Other options" sub={`${others.length} more`}>
-          <div className="list">{others.map((r) => <OtherOption key={r.rec.kind} r={r} v={v} />)}</div>
+      {pick.others.length > 0 && (
+        <Disclosure title="More options" sub={plural(pick.others.length, 'other option')}>
+          <div className="list ob-list">{pick.others.map((o) => <OtherOption key={o.rec.kind} r={viewOf(o.rec)} v={v} relation={o.relation} />)}</div>
         </Disclosure>
       )}
       <DueDatesCard items={v.opt.items} />
       <Disclosure title="How this works">
         <HowItWorks />
       </Disclosure>
-      <p className="sub opt-foot">Nothing changes until you confirm a new due date with the company and save it here.</p>
+      <p className="ob-foot">Nothing changes until you confirm a new due date with the company and save it here.</p>
     </div>
   );
 }
 
-function Disclosure({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+// ---------- the result ----------
+
+function ResultHero({ r, v }: { r: RecView; v: OptView }) {
+  const now = v.current, after = r.metrics;
   return (
-    <details className="card opt-more">
-      <summary>
-        <span className="main-col"><span className="lbl">{title}</span>{sub && <span className="sub">{sub}</span>}</span>
-        <IconChevronRight className="chev" />
-      </summary>
-      <div className="opt-more-body">{children}</div>
-    </details>
+    <section className="card ob-hero">
+      <span className="ob-eyebrow">What you could gain</span>
+      <GainHero now={now} after={after} months={v.months} />
+      <BeforeAfterBars now={now} after={after} />
+      {now.below !== after.below && <Line tone="ok">Paychecks under your Safety net: {now.below}{'\u00a0→\u00a0'}{after.below}</Line>}
+      <p className="ob-note">Not new income: it's money you already have, reaching you at payday instead of being returned from Bills later.</p>
+    </section>
   );
 }
 
-// ---------- the answer ----------
-
-function NoChanges({ v }: { v: OptView }) {
+function NoChangeHero({ v }: { v: OptView }) {
   const today = useStore((s) => s.today);
   const cur = v.current;
-  const when = cur.lowest ? (isoDate(cur.lowest.ms).slice(0, 4) === today.slice(0, 4) ? fmtShort : fmtMedium)(cur.lowest.ms) : '';
-  return (
-    <section className="card opt-verdict">
-      <div className="opt-ok-title"><IconCheckCircle />No changes needed</div>
-      <p className="sub body">
-        {!v.pinches.length
-          ? 'Every paycheck already moves an even share to Bills, so no due-date change can do better.'
-          : v.opt.status.belowThreshold
-            ? 'The best change you allow would add less than $10 a paycheck, so it isn\'t worth a call.'
-            : 'No change to the due dates you allow would help.'}
-      </p>
-      <Status v={v} />
-      <div className="opt-lowest">
-        <span className="lbl">Lowest projected Unassigned</span>
-        <span className={`money m-md${cur.unassignedMin < 0 ? ' danger-t' : ''}`}>{fmtMoney(cur.unassignedMin)}</span>
-        <span className="sub">{when ? `${when} paycheck · ` : ''}next {v.months} months{cur.below ? ` · ${plural(cur.below, 'paycheck')} under your Safety net` : ''}</span>
-      </div>
-    </section>
-  );
-}
-
-function Verdict({ r, v, hybrid }: { r: RecView; v: OptView; hybrid: RecView | null }) {
-  const now = v.current, after = r.metrics;
-  const g = gains(now, after);
-  const reserve = r.rec.reserve;
-  return (
-    <section className="card opt-verdict">
-      <span className="lbl">{reserve ? 'Recommended' : `Change ${plural(r.rec.changes.length, 'due date')}`}</span>
-      <h2 className="opt-headline">{headline(now, after)}</h2>
-      <p className="sub">
-        {g.avg >= 0.005 ? `On average over the next ${v.months} months${g.max > g.avg + 0.5 ? `, up to ${fmtMoney(g.max)} on one paycheck` : ''}.` : `Over the next ${v.months} months.`}
-      </p>
-      <div className="opt-stats">
-        <Stats now={now} after={after} />
-      </div>
-      {reserve ? <ReserveAction r={r} v={v} /> : <ChangeList changes={r.rec.changes} />}
-      {hybrid && <HybridAddon h={hybrid} v={v} base={after} />}
-      <Status v={v} />
-      <Costs r={r} v={v} />
-    </section>
-  );
-}
-
-/** Changes plus a smaller reserve: shown inside the suggestion, as an optional extra step. */
-function HybridAddon({ h, v, base }: { h: RecView; v: OptView; base: Metrics }) {
-  const amount = h.rec.reserve!.amount;
-  const g = gains(base, h.metrics);
-  return (
-    <div className="opt-todo opt-addon">
-      <div className="opt-todo-row">
-        <span className="main-col">
-          <span className="title">Plus a {fmtMoney(amount)} reserve</span>
-          <span className="sub">
-            Covers what these changes can't: lowest paycheck {fmtMoney(h.metrics.unassignedMin)}{g.avg >= 0.005 ? `, ${fmtMoney(g.avg)} more per paycheck on average` : ''}{v.current.below && h.metrics.below === 0 ? ', none under your Safety net' : ''}. Optional.
-          </span>
-        </span>
-        <span className="trail"><button type="button" className="link-btn" onClick={() => openConfirmReserve(amount, 'Sized for after the date changes above. Before they happen, it covers less.')}>Turn on…</button></span>
-      </div>
-    </div>
-  );
-}
-
-/** Whether this is the best possible for the bills and days you allow, or what limits it. */
-function Status({ v }: { v: OptView }) {
   const st = v.opt.status;
-  const hasRec = v.opt.recommendations.some((r) => r.kind === 'best');
-  const lines: Array<{ ok: boolean; text: string }> = [];
-  if (hasRec) {
-    if (st.leftOut) lines.push({ ok: st.optimal, text: `Within ${fmtMoney(Math.max(st.leftOut.min, st.leftOut.avg))} a paycheck of the best possible. ${plural(st.leftOut.changes, 'more change')} would add less than ${fmtMoney(MIN_GAIN)} all together (see Other options).` });
-    else if (st.optimal) lines.push({ ok: true, text: `Best possible for the days you allow${st.method === 'exact' ? `: every combination checked` : ''}.` });
-  } else if (v.pinches.length && st.optimal && !st.belowThreshold) {
-    lines.push({ ok: true, text: `Checked${st.method === 'exact' ? ' every combination' : ''}: no due date you allow does better.` });
-  }
-  if (!st.optimal) lines.push({ ok: false, text: 'Best found. There were too many combinations to check them all.' });
-  for (const l of st.limits) {
+  const when = cur.lowest ? (isoDate(cur.lowest.ms).slice(0, 4) === today.slice(0, 4) ? fmtShort : fmtMedium)(cur.lowest.ms) : '';
+  const reason = !v.pinches.length
+    ? 'Every paycheck already sends an even share to Bills, so no due-date change can do better.'
+    : st.belowThreshold
+      ? `The best change you allow would add less than ${fmtMoney(MIN_GAIN)} a paycheck, so it isn't worth a call.`
+      : 'No change to the due dates you allow would help.';
+  return (
+    <section className="card ob-hero">
+      <div className="ob-ok"><IconCheckCircle />No changes needed</div>
+      <p className="ob-text">{reason}</p>
+      <Tiles items={[
+        { label: 'Lowest Unassigned', value: fmtMoney(cur.unassignedMin), sub: when ? `${when} paycheck` : undefined, bad: cur.unassignedMin < 0 },
+        { label: 'Average Unassigned', value: fmtMoney(cur.unassignedAvg), sub: 'per paycheck', bad: cur.unassignedAvg < 0 },
+      ]} />
+      <p className="ob-small">Projected over the next {v.months} months{cur.below ? `; ${plural(cur.below, 'paycheck')} under your Safety net` : ''}.</p>
+      <Limits v={v} />
+    </section>
+  );
+}
+
+/** How sure the suggestion is, as a short chip. */
+function statusChip(v: OptView): ReactNode {
+  const st = v.opt.status;
+  if (st.leftOut) return <Chip tone="good">Within {fmtMoney(Math.max(st.leftOut.min, st.leftOut.avg))} of best</Chip>;
+  if (st.optimal) return <Chip tone="good">Best possible</Chip>;
+  return <Chip tone="warn">Best found</Chip>;
+}
+
+/** What your limits might be holding back (a fixed bill, limited days, a payment due too soon). */
+function Limits({ v }: { v: OptView }) {
+  const lines = v.opt.status.limits.map((l) => {
     const who = joinAnd(l.names);
-    const more = l.avg >= l.min ? `add up to ${fmtMoney(l.avg)} per paycheck on average` : `raise your lowest paycheck by up to ${fmtMoney(l.min)}`;
-    if (l.kind === 'fixed') lines.push({ ok: false, text: `You've marked ${who} as fixed. If its due date can move, that could ${more}.` });
-    else if (l.kind === 'days') lines.push({ ok: false, text: `${who} only allows some days. Any day could ${more}.` });
-    else lines.push({ ok: false, text: `${who} ${l.names.length > 1 ? 'have' : 'has'} a payment due within a week. Switching that one too could ${more}.` });
-  }
+    const more = l.avg >= l.min ? `up to ${fmtMoney(l.avg)} more per paycheck on average` : `up to ${fmtMoney(l.min)} more on your Lowest Unassigned`;
+    if (l.kind === 'fixed') return `${who} is marked as fixed. If its due date can move: ${more}.`;
+    if (l.kind === 'days') return `${who} only allows some days. Any day: ${more}.`;
+    return `${who} has a payment due within a week. If that one could switch too: ${more}.`;
+  });
   if (!lines.length) return null;
-  return (
-    <div className="checks opt-status">
-      {lines.map((l, i) => <Check key={i} ok={l.ok}>{l.text}</Check>)}
-    </div>
-  );
+  return <div className="ob-lines">{lines.map((t) => <Line key={t} tone="info">{t}</Line>)}</div>;
 }
 
-/** "Lowest paycheck −$165.69 → $156.02" and, when it changes, "Under Safety net 24 → 0". */
-function Stats({ now, after }: { now: Metrics; after: Metrics }) {
-  return (
-    <>
-      <span className="opt-stat"><span className="k">Lowest paycheck</span><span className={now.unassignedMin < 0 ? 'danger-t' : ''}>{fmtMoney(now.unassignedMin)}</span><span aria-hidden="true">→</span><b className="save-t">{fmtMoney(after.unassignedMin)}</b></span>
-      {now.below !== after.below && <span className="opt-stat"><span className="k">Under Safety net</span><span>{now.below}</span><span aria-hidden="true">→</span><b className="save-t">{after.below}</b></span>}
-    </>
-  );
-}
+// ---------- recommendation cards ----------
 
-const okText = (c: PlannedChange) => (c.okDays.length > 1 ? `Any day ${describeDays(c.okDays).replace(/^the /, '')} works` : `Only the ${dayName(c.toDay)} works`);
-
-function ChangeList({ changes }: { changes: PlannedChange[] }) {
+/** A compact card for one way forward: what to change, what it does, what it costs. */
+function RecCard({ r, v, relation }: { r: RecView; v: OptView; relation?: Relation }) {
+  const { rec } = r;
+  const primary = !relation;
+  const [first, rest] = [rec.changes.slice(0, 3), rec.changes.slice(3)];
   return (
-    <div className="opt-todo">
-      {changes.map((c) => (
-        <div key={c.key} className="opt-todo-row">
-          <span className="main-col">
-            <span className="title">{c.name}</span>
-            <span className="sub">{okText(c)} · first payment {short(c.to)}</span>
-          </span>
-          <span className="trail">
-            <span className="days">{dayName(c.fromDay)} → {dayName(c.toDay)}</span>
-            <button type="button" className="link-btn" onClick={() => openConfirmChange(c)}>I changed it</button>
-          </span>
+    <section className={`card ob-rec${primary ? ' primary' : ''}`}>
+      <div className="ob-rec-head">
+        {primary ? <Chip tone="bills">Recommended</Chip> : <Chip tone={relation === 'better' ? 'good' : undefined}>{RELATION_LABEL[relation]}</Chip>}
+        {primary && rec.changes.length > 0 && statusChip(v)}
+      </div>
+      <h3 className="ob-rec-title">{titleOf(rec)}</h3>
+      <p className="ob-effort">{effortLine(rec, !primary)}</p>
+      {!primary && rec.changes.length > 1 && <p className="ob-summary">{changesLine(rec)}</p>}
+      {primary && first.length > 0 && (
+        <div className="ob-changes">
+          {first.map((c) => <ChangeRow key={c.key} c={c} />)}
+          {rest.length > 0 && <Fold title={`${plural(rest.length, 'more change')}`}>{rest.map((c) => <ChangeRow key={c.key} c={c} />)}</Fold>}
         </div>
-      ))}
-    </div>
-  );
-}
-
-function ReserveAction({ r }: { r: RecView; v: OptView }) {
-  const reserve = r.rec.reserve!;
-  return (
-    <div className="opt-todo">
-      <div className="opt-todo-row">
-        <span className="main-col">
-          <span className="title">Keep {fmtMoney(reserve.amount)} in the Bills account</span>
-          <span className="sub">A smoothing reserve: no calls needed</span>
-        </span>
-        <span className="trail"><button type="button" className="btn sm" onClick={() => openConfirmReserve(reserve.amount)}>Turn on…</button></span>
-      </div>
-    </div>
-  );
-}
-
-function fundingText(now: Metrics, after: Metrics, reserve: { amount: number; from: string }): string {
-  const f = reserveFunding(now, after, reserve);
-  const on = short(f.on);
-  if (f.fromExtra >= reserve.amount - 0.005) return `It comes from the ${fmtMoney(f.extra)} extra handed back on ${on}${f.left > 0.004 ? `; ${fmtMoney(f.left)} of it is still yours to move out` : ''}.`;
-  if (f.fromExtra > 0.004) return `On ${on}, keep ${fmtMoney(f.fromExtra)} of that day's extra and add ${fmtMoney(f.add)}.`;
-  return `Add ${fmtMoney(reserve.amount)} to the Bills account on ${on}.`;
-}
-
-/** The costs and trade-offs, in a few plain lines. */
-function Costs({ r, v }: { r: RecView; v: OptView }) {
-  const today = useStore((s) => s.today);
-  const now = v.current, after = r.metrics;
-  const lines: ReactNode[] = [];
-  const reserve = r.rec.reserve;
-  if (reserve) {
-    lines.push(<>{fmtMoney(reserve.amount)} stays in the Bills account while it's on. {fundingText(now, after, reserve)}{reserve.from === today.slice(0, 7) ? ' If you already moved that out, move it back.' : ''}</>);
-    lines.push(<>No interest or fees. Turn it off any time and it comes back on the next 1st.</>);
-  } else {
-    const loans = r.rec.changes.filter((c) => c.kind === 'loan' && Math.abs(c.cost) >= 0.5);
-    for (const c of loans) {
-      lines.push(c.cost > 0
-        ? <>About {fmtMoney(c.cost)} more interest, once: {c.name}'s {short(c.from)} payment is made on {short(c.to)}.</>
-        : <>Saves about {fmtMoney(-c.cost)} of interest, once: {c.name}'s {short(c.from)} payment is made on {short(c.to)}.</>);
-    }
-    const bills = r.rec.changes.filter((c) => c.kind === 'bill').map((c) => c.name);
-    if (bills.length) lines.push(<>Ask {bills.length > 2 ? 'each company' : joinAnd(bills)} about any fee or partial charge for switching.</>);
-    const onPayday = r.rec.changes.filter((c) => c.tight > 0);
-    if (onPayday.length) {
-      const every = onPayday.every((c) => c.tight >= v.months);
-      lines.push(<>{joinAnd(onPayday.map((c) => `${c.name}'s new day`))} {onPayday.length > 1 ? 'are' : 'is'} on or right after a payday{every ? '' : ' in some months'}: make sure your paycheck lands first, or pick another day that works.</>);
-    }
-    lines.push(<>Wait until {r.rec.changes.length > 1 ? 'each company confirms' : r.rec.changes[0].kind === 'loan' ? 'your lender confirms' : `${r.rec.changes[0].name} confirms`}; until then, keep paying on the current {r.rec.changes.length > 1 ? 'dates' : 'date'}.</>);
-  }
-  if (now.released - after.released > 0.5) {
-    lines.push(<>Not new money: the extra handed back on the 1st (about {fmtMoney(round2((now.released - after.released) / v.months))} a month) reaches you at payday instead.</>);
-  }
-  return (
-    <div className="opt-costs">
-      <span className="lbl">Costs and trade-offs</span>
-      <ul>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul>
-    </div>
-  );
-}
-
-function ReserveAlt({ r, v, better }: { r: RecView; v: OptView; better: boolean }) {
-  const now = v.current, after = r.metrics;
-  const reserve = r.rec.reserve!;
-  const g = gains(now, after);
-  return (
-    <section className="card opt-alt">
-      <div className="card-head">
-        <span className="lbl">Or, without any calls</span>
-        <Chip tone="good">{better ? 'Better result' : 'Same result'}</Chip>
-      </div>
-      <span className="strong big-t">Keep {fmtMoney(reserve.amount)} in the Bills account</span>
-      <p className="sub body">{fmtMoney(g.avg)} more per paycheck on average; lowest paycheck {fmtMoney(after.unassignedMin)}.</p>
-      <ul className="opt-costs-list">
-        <li>It pays bills due before their paycheck, then refills by month end.</li>
-        <li>{fmtMoney(reserve.amount)} stays in Bills while it's on. {fundingText(now, after, reserve)}</li>
-        <li>No calls, interest or fees. Turn it off any time.</li>
-      </ul>
-      <div className="btn-row">
-        <button type="button" className="btn sm" onClick={() => openConfirmReserve(reserve.amount)}>Turn on the reserve…</button>
-        <button type="button" className="btn sm ghost" onClick={() => openRecommendation(r, v)}>Compare</button>
+      )}
+      {primary && <TradeOffs r={r} v={v} />}
+      {!primary && rec.reserve && <p className="ob-text">{fundingText(v.current, r.metrics, rec.reserve)}</p>}
+      {primary && !rec.reserve && <Limits v={v} />}
+      <div className="ob-actions">
+        {rec.reserve && (
+          <button type="button" className={`btn${primary ? '' : ' ghost'}`} onClick={() => openConfirmReserve(rec.reserve!.amount, rec.changes.length ? 'Sized for after the date changes. Before they happen, it covers less.' : undefined)}>
+            Turn on the reserve…
+          </button>
+        )}
+        <button type="button" className="btn ghost ob-details-btn" onClick={() => openRecommendation(r, v, relation)}>Details<IconChevronRight /></button>
       </div>
     </section>
   );
 }
 
-function OtherOption({ r, v }: { r: RecView; v: OptView }) {
-  const { rec, metrics } = r;
-  const what = rec.reserve
-    ? `Keep ${fmtMoney(rec.reserve.amount)} in Bills`
-    : rec.changes.map((c) => `${c.name} ${dayName(c.fromDay)} → ${dayName(c.toDay)}`).join(' · ');
+/** One bill to change: old day → new day, the first payment on the new day, the other days that work. */
+function ChangeRow({ c, onConfirm }: { c: PlannedChange; onConfirm?: () => void }) {
+  // Keep "29th–12th" together on narrow screens.
+  const others = c.okDays.length > 1 ? describeDays(c.okDays).replace(/^the /, '').replace(/–/g, '\u2060–\u2060') : '';
   return (
-    <button type="button" className="row no-lead" onClick={() => openRecommendation(r, v)}>
-      <span className="main-col"><span className="title">{KIND_LABEL[rec.kind]}{rec.reserve ? '' : ` · ${plural(rec.changes.length, 'change')}`}</span><span className="sub">{what}</span></span>
-      <span className="trail"><span className="amt">{fmtMoney(metrics.unassignedMin)}</span><span className="sub">lowest paycheck</span></span>
+    <div className="ob-change">
+      <div className="ob-change-top">
+        <span className="ob-change-name">{c.name}</span>
+        <span className="ob-change-days">{dayName(c.fromDay)} → {dayName(c.toDay)}</span>
+      </div>
+      <div className="ob-change-bottom">
+        <span className="ob-change-sub">First payment {shortIso(c.to)}{others ? <><br />Days that work: {others}</> : null}</span>
+        <button type="button" className="btn sm ghost" onClick={() => { onConfirm?.(); openConfirmChange(c); }}>I changed it</button>
+      </div>
+    </div>
+  );
+}
+
+/** The costs and cautions worth knowing before acting, a few short lines. */
+function TradeOffs({ r, v, all }: { r: RecView; v: OptView; all?: boolean }) {
+  const today = useStore((s) => s.today);
+  const { rec } = r;
+  const lines: Array<{ tone: 'warn' | 'info'; text: ReactNode }> = [];
+  for (const c of rec.changes) {
+    if (c.kind === 'loan' && c.cost >= 0.5) lines.push({ tone: 'warn', text: <>Estimated switching cost: about {fmtMoney(c.cost)} of extra interest on {c.name}, once</> });
+    if (c.kind === 'loan' && c.cost <= -0.5) lines.push({ tone: 'info', text: <>Saves about {fmtMoney(-c.cost)} of interest, once</> });
+    if (c.tight > 0) lines.push({ tone: 'warn', text: <>{c.name}'s new day is on or right after a payday{c.tight >= v.months ? '' : ' in some months'}: make sure your paycheck lands first</> });
+    if (c.cheaper) {
+      const when = c.cheaper.tight >= v.months ? 'on or right after a payday' : c.cheaper.tight ? 'on or right after a payday in some months' : 'closer to payday';
+      lines.push({ tone: 'info', text: <>The {dayName(c.cheaper.day)} works too and saves about {fmtMoney(c.cheaper.saves)} of interest, but it's {when}, so less buffer</> });
+    }
+  }
+  const bills = rec.changes.filter((c) => c.kind === 'bill').map((c) => c.name);
+  if (bills.length) lines.push({ tone: 'info', text: <>Ask {bills.length > 2 ? 'each company' : joinAnd(bills)} about any fee for switching</> });
+  if (rec.changes.length) {
+    const who = rec.changes.length > 1 ? 'each company confirms' : rec.changes[0].kind === 'loan' ? 'your lender confirms' : `${rec.changes[0].name} confirms`;
+    lines.push({ tone: 'info', text: <>Wait until {who}; until then, keep paying on the current {rec.changes.length > 1 ? 'dates' : 'date'}</> });
+  }
+  if (rec.reserve) {
+    lines.push({ tone: 'info', text: <>Set aside, not spent: {fmtMoney(rec.reserve.amount)} stays yours in Bills. {fundingText(v.current, r.metrics, rec.reserve)}{rec.reserve.from === today.slice(0, 7) ? ' If you already moved that money out, move it back.' : ''}</> });
+  }
+  const shown = all ? lines : lines.slice(0, 4);
+  if (!shown.length) return null;
+  return (
+    <div className="ob-tradeoffs">
+      <span className="ob-eyebrow">Trade-offs</span>
+      {shown.map((l, i) => <Line key={i} tone={l.tone}>{l.text}</Line>)}
+      {!all && lines.length > shown.length && <span className="ob-small">{plural(lines.length - shown.length, 'more')} in Details</span>}
+    </div>
+  );
+}
+
+function OtherOption({ r, v, relation }: { r: RecView; v: OptView; relation: Relation }) {
+  const { rec, metrics } = r;
+  const g = gains(v.current, metrics);
+  return (
+    <button type="button" className="row no-lead ob-other" onClick={() => openRecommendation(r, v, relation)}>
+      <span className="main-col">
+        <span className="title-wrap">{titleOf(rec)}</span>
+        <span className="ob-small">{effortLine(rec)}</span>
+      </span>
+      <span className="trail"><span className="amt">{g.avg >= 0.005 ? `+${fmtMoney(g.avg)}` : fmtMoney(metrics.unassignedMin)}</span><span className="ob-small">{g.avg >= 0.005 ? 'per paycheck' : 'lowest'}</span></span>
     </button>
   );
 }
 
 // ---------- folded sections ----------
-
-function Comparison({ r, v }: { r: RecView; v: OptView }) {
-  const data = useActive();
-  const { rec, metrics: after } = r;
-  const now = v.current;
-  const cost = round2(rec.changes.reduce((t, c) => t + c.cost, 0));
-  const totalNow = round2(now.unassignedTotal + now.released - now.added);
-  const totalAfter = round2(after.unassignedTotal + after.released - after.added);
-  const cushion = data.settings.cushion;
-  return (
-    <div className="stack">
-      <BeforeAfter now={now} after={after} extraRows={[['One-time cost', '—', rec.reserve ? '$0.00' : Math.abs(cost) >= 0.005 ? fmtMoney(cost) : '$0.00']]} />
-      <div className="checks">
-        <Check ok={after.added <= now.added + 0.004}>{after.added <= now.added + 0.004 ? 'No money to add to Bills, now or during the switch.' : `${fmtMoney(after.added)} would have to be added to Bills.`}</Check>
-        {r.checks.map((chk, i) => (
-          <Check key={i} ok={chk.sameCount}>{rec.changes[i].name}: {chk.sameCount ? 'paid once in every pay cycle, nothing doubled or skipped' : 'some pay cycles would pay it twice or not at all'}{chk.gap != null ? ` (one ${chk.gap}-day gap while switching)` : ''}.</Check>
-        ))}
-        <Check ok={after.lowestBills >= cushion - 0.009}>{after.lowestBills >= cushion - 0.009 ? `Bills never dips under your ${fmtMoney(cushion)} cushion.` : `Bills dips to ${fmtMoney(after.lowestBills)}, under your cushion.`}</Check>
-        <Check ok={after.equalMoves}>{after.equalMoves ? 'Both paychecks in a month still move the same amount to Bills; only that amount changes, and months can still differ.' : 'Paychecks in the same month would move different amounts.'}</Check>
-        <Check ok>Savings moves, budgets and your cushion stay the same.</Check>
-      </div>
-      <Note tone="info">
-        Nothing is created: over {now.months} months, Unassigned plus what comes back on the 1st is {fmtMoney(totalNow)} now and {fmtMoney(totalAfter)} after.
-        {Math.abs(totalAfter - totalNow) >= 0.5 ? (totalAfter < totalNow ? <> The {fmtMoney(round2(totalNow - totalAfter))} difference is the extra loan interest.</> : <> The {fmtMoney(round2(totalAfter - totalNow))} difference is loan interest saved.</>) : null}
-        {rec.reserveAfter > 0 ? <> A {fmtMoney(rec.reserveAfter)} smoothing reserve would cover the months these changes don't.</> : null}
-      </Note>
-      <ImpactFor r={r} />
-    </div>
-  );
-}
-
-function ImpactFor({ r }: { r: RecView }) {
-  const data = useActive();
-  const today = useStore((s) => s.today);
-  const impact = useMemo(() => unassignedImpact(data, r.after, today, { count: 6 }), [data, r.after, today]);
-  return <ImpactPreview impact={impact} title="Unassigned each paycheck" />;
-}
 
 /** Repeated bills in a pay period shown once with a count: "Childcare ×3 $540.00". */
 function billsLine(p: PeriodBills, max = 2): string {
@@ -430,25 +333,25 @@ function NextPaychecks({ periods, pinches: list, months }: { periods: PeriodBill
   return (
     <>
       {first ? (
-        <p className="sub body">
-          Your {fmtShort(first.from)} paycheck has to cover {fmtMoney(first.bills)} of bills due through {fmtShort(first.through)} on its own{first.paychecks > 1 ? ' (with the paychecks before it)' : ''}
-          {first.top.length ? <>, mostly {joinAnd(first.top.map((t) => `${t.name} (${fmtMoney(t.amount)})`))}</> : null}. An even share is {fmtMoney(first.evenShare)} a paycheck, so each {fmtMonthLong(first.mk).split(' ')[0]} paycheck moves {fmtMoney(first.extra)} extra, and it comes back on the 1st.
-          {list.length >= months ? ` It happens every month for the next ${months} months.` : list.length > 1 ? ` It happens in ${list.length} of the next ${months} months.` : ''}
+        <p className="ob-text">
+          Your {fmtShort(first.from)} paycheck covers {fmtMoney(first.bills)} of bills due through {fmtShort(first.through)} on its own
+          {first.top.length ? <>, mostly {joinAnd(first.top.map((t) => t.name))}</> : null}. An even share would be {fmtMoney(first.evenShare)}, so each {fmtMonthLong(first.mk).split(' ')[0]} paycheck sends {fmtMoney(first.extra)} extra to Bills, returned on the 1st.
+          {list.length >= months ? ` This happens every month.` : list.length > 1 ? ` It happens in ${list.length} of the next ${months} months.` : ''}
         </p>
       ) : (
-        <p className="sub body">Every month, each paycheck moves an even share to Bills. No money waits there for the 1st.</p>
+        <p className="ob-text">Every month, each paycheck sends an even share to Bills. Nothing extra waits there for the 1st.</p>
       )}
-      <div className="list">
+      <div className="list ob-list">
         {periods.map((p) => (
-          <div key={p.start} className={`row no-lead opt-period${p.below ? ' is-low' : ''}`}>
+          <div key={p.start} className={`row no-lead ob-period${p.below ? ' is-low' : ''}`}>
             <span className="main-col">
               <span className="title">{fmtShort(p.start)} – {fmtShort(p.end)}</span>
-              <span className="sub">{fmtMoney(p.billsDue)} of bills due</span>
-              <span className="sub">Moves {fmtMoney(p.move)} to Bills{p.move > p.evenShare + 0.004 ? <span className="warn-t"> · {fmtMoney(round2(p.move - p.evenShare))} extra</span> : null}</span>
-              {p.bills.length > 0 && <span className="bills-line">{billsLine(p)}</span>}
-              {p.handBack > 0.004 && <span className="sub save-t">{fmtMoney(p.handBack)} comes back on the 1st</span>}
+              <span className="ob-small">Bills due {fmtMoney(p.billsDue)} · transfer to Bills {fmtMoney(p.move)}</span>
+              {p.move > p.evenShare + 0.004 && <span className="ob-small warn-t">{fmtMoney(round2(p.move - p.evenShare))} more than an even share</span>}
+              {p.bills.length > 0 && <span className="ob-small">{billsLine(p)}</span>}
+              {p.handBack > 0.004 && <span className="ob-small save-t">{fmtMoney(p.handBack)} returned from Bills on the 1st</span>}
             </span>
-            <span className="trail"><span className={`amt${p.unassigned < 0 ? ' danger-t' : ''}`}>{fmtMoney(p.unassigned)}</span><span className="sub">Unassigned</span></span>
+            <span className="trail"><span className={`amt${p.unassigned < 0 ? ' danger-t' : ''}`}>{fmtMoney(p.unassigned)}</span><span className="ob-small">Unassigned</span></span>
           </div>
         ))}
       </div>
@@ -458,32 +361,43 @@ function NextPaychecks({ periods, pinches: list, months }: { periods: PeriodBill
 
 function HowItWorks() {
   return (
-    <div className="stack opt-how">
-      <p className="sub body">Both paychecks in a month move the same amount to Bills, and months can differ. That amount is an even share of the month's bills, unless a bill is due before the paycheck that would cover it: then both paychecks move more, and the extra comes back on the 1st.</p>
-      <p className="sub body">Moving that bill only changes when your money reaches you: at payday instead of on the 1st. It doesn't create money. The real costs are loan interest while a payment switches, and any fee a company charges.</p>
-      <p className="sub body">Suggestions raise your lowest paycheck first, then cut the paychecks under your Safety net, then lift the rest. When it's practical, every combination of useful changes is checked, and the result says whether it's the best possible. Changes that would add less than {fmtMoney(MIN_GAIN)} a paycheck all together are left out. Each switch moves one payment within its pay cycle, so nothing is paid twice or skipped.</p>
-      <p className="sub body">A smoothing reserve gets the same result without calls: a set amount stays in Bills, pays bills due early and refills by month end.</p>
+    <div className="ob-how">
+      <Fold title="Why due dates matter">
+        <p className="ob-text">Both paychecks in a month send the same amount to Bills; months can differ. Normally that's an even share of the month's bills. When a big bill is due before the second paycheck arrives, both paychecks send more, and the extra is returned from Bills on the 1st.</p>
+      </Fold>
+      <Fold title="Sooner, not more">
+        <p className="ob-text">Moving that bill, or keeping a reserve, stops the extra. You get the same money at payday instead of on the 1st. It isn't new income or savings. The only real cost is loan interest while a payment moves, plus any fee a company charges.</p>
+      </Fold>
+      <Fold title="A reserve isn't an expense">
+        <p className="ob-text">A smoothing reserve is your money, set aside in the Bills account. It pays bills that come due before their paycheck and refills by the end of the month. Setting it aside isn't a bill or a shortfall, and turning it off returns it on the next 1st.</p>
+      </Fold>
+      <Fold title="How the suggestion is picked">
+        <p className="ob-text">The best result comes first: the highest Lowest Unassigned, then fewer paychecks under your Safety net, then the rest. Options within {fmtMoney(MIN_GAIN)} a paycheck of the best count as equally good, and of those the one with the fewest steps wins, then the least money set aside, then the lowest switching cost.</p>
+        <p className="ob-text">Days with a buffer after payday are preferred; payday days still show as alternatives with what they'd save. Every combination of useful changes is checked when that's practical, and the result says whether it's the best possible. Changes that would add less than {fmtMoney(MIN_GAIN)} a paycheck, all together, are left out.</p>
+      </Fold>
+      <Fold title="Switching safely">
+        <p className="ob-text">The first payment at least a week away moves to the new day within its pay cycle, so nothing is paid twice or skipped. Nothing changes until you confirm the new date the company gave you.</p>
+      </Fold>
     </div>
   );
 }
 
 function PendingCard({ pending }: { pending: ReturnType<typeof pendingSwitches> }) {
   return (
-    <section className="card flush">
-      <div className="pad"><span className="lbl">Switching soon</span></div>
-      <div className="list">
-        {pending.map((p) => (
-          <div key={p.key} className="row no-lead">
-            <span className="main-col">
-              <span className="title">{p.name}: {dayName(p.fromDay)} → {dayName(p.toDay)}</span>
-              <span className="sub">The {short(p.from)} payment is made on {short(p.to)}, then on the {dayName(p.toDay)}.</span>
-            </span>
-            <span className="trail">
-              <button type="button" className="link-btn" onClick={() => update((d) => { undoChange(d, p.kind, p.id); }, { undo: `${p.name} is back on the ${dayName(p.fromDay)}` })}>Undo</button>
-            </span>
+    <section className="card ob-pending">
+      <span className="ob-eyebrow">Switching soon</span>
+      {pending.map((p) => (
+        <div key={p.key} className="ob-change">
+          <div className="ob-change-top">
+            <span className="ob-change-name">{p.name}</span>
+            <span className="ob-change-days">{dayName(p.fromDay)} → {dayName(p.toDay)}</span>
           </div>
-        ))}
-      </div>
+          <div className="ob-change-bottom">
+            <span className="ob-change-sub">The {shortIso(p.from)} payment is paid on {shortIso(p.to)}</span>
+            <button type="button" className="btn sm ghost" onClick={() => update((d) => { undoChange(d, p.kind, p.id); }, { undo: `${p.name} is back on the ${dayName(p.fromDay)}` })}>Undo</button>
+          </div>
+        </div>
+      ))}
     </section>
   );
 }
@@ -491,22 +405,22 @@ function PendingCard({ pending }: { pending: ReturnType<typeof pendingSwitches> 
 function DueDatesCard({ items }: { items: OptItem[] }) {
   const can = items.filter((i) => i.movable);
   const fixed = items.filter((i) => !i.movable);
-  const reasonText = (i: OptItem) => i.reason === 'fixed' ? "Can't change" : i.reason === 'not-monthly' ? 'Not monthly' : i.reason === 'changing' ? `Switching ${i.changingOn ? short(i.changingOn) : ''}` : 'No days allowed';
+  const reasonText = (i: OptItem) => i.reason === 'fixed' ? "Can't change" : i.reason === 'not-monthly' ? 'Not monthly' : i.reason === 'changing' ? `Switching ${i.changingOn ? shortIso(i.changingOn) : ''}` : 'No days allowed';
   const byDay = (a: OptItem, b: OptItem) => (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name);
   return (
     <Disclosure title="Due dates you can change" sub={`${can.length} can move · ${fixed.length} stay put`}>
-      <p className="sub">Suggestions only move bills whose due date can change, to days the company allows: any day unless you set it (the 29th–31st fall on the last day of shorter months). Tap a bill to change that.</p>
-      <div className="list">
+      <p className="ob-text">Suggestions only move bills whose due date can change, to days the company allows. Any day works unless you set it; the 29th–31st fall on the last day of shorter months. Tap a bill to change that.</p>
+      <div className="list ob-list">
         {[...items].sort(byDay).map((i) => (
           <button key={i.key} type="button" className="row no-lead" disabled={i.reason === 'not-monthly'} onClick={() => openDueFlex(i)}>
             <span className="main-col">
               <span className="title">{i.name}</span>
-              <span className="sub">{i.day ? `${dayName(i.day)} · ` : ''}{fmtMoney(i.amount)}{i.kind === 'loan' ? ' · loan' : ''}</span>
+              <span className="ob-small">{i.day ? `${dayName(i.day)} · ` : ''}{fmtMoney(i.amount)}{i.kind === 'loan' ? ' · loan' : ''}</span>
             </span>
             <span className="trail">
               {i.movable
-                ? <span className="sub">{i.flex?.from != null ? describeDays(allowedDays(i.flex)).replace(/^the /, '') : 'Can move'}</span>
-                : <span className={`sub${i.reason === 'fixed' ? ' warn-t' : ' faint'}`}>{reasonText(i)}</span>}
+                ? <span className="ob-small">{i.flex?.from != null ? describeDays(allowedDays(i.flex)).replace(/^the /, '') : 'Can move'}</span>
+                : <span className={`ob-small${i.reason === 'fixed' ? ' warn-t' : ''}`}>{reasonText(i)}</span>}
             </span>
           </button>
         ))}
@@ -515,79 +429,102 @@ function DueDatesCard({ items }: { items: OptItem[] }) {
   );
 }
 
-// ---------- one option in full (other options and the reserve's "Compare") ----------
+// ---------- one option in full ----------
 
-function openRecommendation(r: RecView, v: OptView) {
-  openSheet((close) => <RecommendationSheet r={r} v={v} onClose={close} />);
+function openRecommendation(r: RecView, v: OptView, relation?: Relation) {
+  openSheet((close) => <RecommendationSheet r={r} v={v} relation={relation} onClose={close} />);
 }
 
-function Check({ ok, children }: { ok: boolean; children: ReactNode }) {
-  return <div className={`check${ok ? '' : ' bad'}`}>{ok ? <IconCheckCircle /> : <IconAlert />}<span>{children}</span></div>;
+/** The checks behind a suggestion, for the "Checks" fold. */
+function checkLines(r: RecView, v: OptView, cushion: number): Array<{ ok: boolean; text: string }> {
+  const now = v.current, after = r.metrics;
+  const out: Array<{ ok: boolean; text: string }> = [];
+  const short = shortfall(now, after, r.rec.reserve);
+  out.push(short <= now.added + 0.004
+    ? { ok: true, text: `No shortfalls: every bill is paid on time without adding money${r.rec.changes.length ? ', even while switching' : ''}.` }
+    : { ok: false, text: `${fmtMoney(short)} would have to be added to Bills to pay bills on time.` });
+  if (r.rec.reserve) {
+    const f = reserveFunding(now, after, r.rec.reserve);
+    out.push({ ok: true, text: `Setting the reserve aside is separate from paying bills${f.add > 0.004 ? `: the ${fmtMoney(f.add)} moved in on ${shortIso(f.on)} is money you keep in Bills, not a bill or a cost` : ': it\'s money you keep in Bills, not a bill or a cost'}.` });
+  }
+  r.checks.forEach((chk, i) => out.push({
+    ok: chk.sameCount,
+    text: `${r.rec.changes[i].name}: ${chk.sameCount ? 'paid once in every pay cycle, nothing doubled or skipped' : 'some pay cycles would pay it twice or not at all'}${chk.gap != null ? ` (one ${chk.gap}-day gap while switching)` : ''}.`,
+  }));
+  out.push(after.lowestBills >= cushion - 0.009
+    ? { ok: true, text: `The Bills account never dips under your ${fmtMoney(cushion)} cushion.` }
+    : { ok: false, text: `The Bills account dips to ${fmtMoney(after.lowestBills)}, under your cushion.` });
+  out.push(after.equalMoves
+    ? { ok: true, text: 'Both paychecks in a month still send the same amount to Bills.' }
+    : { ok: false, text: 'Paychecks in the same month would send different amounts.' });
+  out.push({ ok: true, text: 'Savings, budgets and your cushion stay the same.' });
+  return out;
 }
 
-function BeforeAfter({ now, after, extraRows }: { now: Metrics; after: Metrics; extraRows?: Array<[string, string, string]> }) {
-  const n = now.periods.length;
-  const both = (m: Metrics) => fmtMoney(round2(m.unassignedTotal + m.released - m.added));
-  const rows: Array<[string, string, string, string?]> = [
-    ['Bills move per paycheck', fmtMoney(now.movesAvg), fmtMoney(after.movesAvg), `Average · highest ${fmtMoney(now.movesMax)} → ${fmtMoney(after.movesMax)}`],
-    ['Spending money per paycheck', fmtMoney(now.spendingAvg), fmtMoney(after.spendingAvg), 'Average'],
-    ['Unassigned per paycheck', fmtMoney(now.unassignedAvg), fmtMoney(after.unassignedAvg), 'Average'],
-    ['Lowest Unassigned', fmtMoney(now.unassignedMin), fmtMoney(after.unassignedMin)],
-    ['Under your Safety net', `${now.below}`, `${after.below}`, `Paychecks, of ${n}`],
-    ['Swing between paychecks', fmtMoney(now.swing), fmtMoney(after.swing), 'Average change'],
-    [`Unassigned, ${now.months} months`, fmtMoney(now.unassignedTotal), fmtMoney(after.unassignedTotal), 'At payday'],
-    ['Comes back on the 1st', fmtMoney(now.released), fmtMoney(after.released), 'Moved to Bills early'],
-    ['Both together', both(now), both(after), 'The same money either way'],
-    ['Kept in Bills on average', fmtMoney(now.avgBills), fmtMoney(after.avgBills), 'Waiting for upcoming bills'],
-  ];
-  return (
-    <div className="ba-table" role="table" aria-label="Before and after">
-      <div className="ba-row ba-head" role="row"><span role="columnheader" /><span role="columnheader">Now</span><span role="columnheader">After</span></div>
-      {[...rows, ...(extraRows ?? [])].map(([label, a, b, sub]) => (
-        <div key={label} className="ba-row" role="row">
-          <span role="rowheader" className="ba-label">{label}{sub && <span className="sub">{sub}</span>}</span>
-          <span role="cell" className="amt ba-now">{a}</span>
-          <span role="cell" className={`amt${a !== b ? ' ba-changed' : ''}`}>{b}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function RecommendationSheet({ r, v, onClose }: { r: RecView; v: OptView; onClose: () => void }) {
+function RecommendationSheet({ r, v, relation, onClose }: { r: RecView; v: OptView; relation?: Relation; onClose: () => void }) {
+  const data = useActive();
+  const today = useStore((s) => s.today);
   const { rec, metrics: after } = r;
   const now = v.current;
-  const reserve = rec.reserve;
-  const title = reserve ? 'Keep a smoothing reserve' : `Move ${plural(rec.changes.length, 'due date')}`;
+  const impact = useMemo(() => unassignedImpact(data, r.after, today, { count: 6 }), [data, r.after, today]);
+  const checks = checkLines(r, v, data.settings.cushion);
+  const failed = checks.filter((c) => !c.ok);
+  const st = v.opt.status;
+  const totalNow = totalWith(now, now);
+  const totalAfter = totalWith(now, after, rec.reserve);
+  const footer = rec.reserve ? (
+    <button type="button" className="btn" onClick={() => { onClose(); openConfirmReserve(rec.reserve!.amount, rec.changes.length ? 'Sized for after the date changes. Before they happen, it covers less.' : undefined); }}>Turn on the reserve…</button>
+  ) : undefined;
   return (
-    <Sheet title={title} eyebrow="Bill Optimization" onClose={onClose}>
-      <div className="stack">
-        <h3 className="opt-headline sm">{headline(now, after)}</h3>
-        <div className="opt-stats"><Stats now={now} after={after} /></div>
-        {reserve ? (
-          <>
-            <p className="sub body">Keep {fmtMoney(reserve.amount)} in the Bills account from {fmtMonthLong(reserve.from)} on. Bills due before the paycheck that covers them are paid from it, and it fills back up by the end of the month.</p>
-            <button type="button" className="btn" onClick={() => { onClose(); openConfirmReserve(reserve.amount); }}>Turn on the reserve…</button>
-          </>
-        ) : (
-          <div className="opt-todo">
-            {rec.changes.map((c) => (
-              <div key={c.key} className="opt-todo-row">
-                <span className="main-col">
-                  <span className="title">{c.name}</span>
-                  <span className="sub">{okText(c)} · first payment {short(c.to)}</span>
-                </span>
-                <span className="trail">
-                  <span className="days">{dayName(c.fromDay)} → {dayName(c.toDay)}</span>
-                  <button type="button" className="link-btn" onClick={() => { onClose(); openConfirmChange(c); }}>I changed it</button>
-                </span>
-              </div>
-            ))}
+    <Sheet title={titleOf(rec)} eyebrow={relation ? RELATION_LABEL[relation] : 'Recommended'} onClose={onClose} footer={footer}>
+      <div className="ob-sheet">
+        <GainHero now={now} after={after} months={v.months} />
+        <BeforeAfterBars now={now} after={after} />
+        <p className="ob-effort">{effortLine(rec, false)}</p>
+        {rec.changes.length > 0 && (
+          <div className="ob-changes">
+            <span className="ob-eyebrow">What to change</span>
+            {rec.changes.map((c) => <ChangeRow key={c.key} c={c} onConfirm={onClose} />)}
           </div>
         )}
-        <Costs r={r} v={v} />
-        <span className="lbl">Before and after · {now.months} months</span>
-        <Comparison r={r} v={v} />
+        <TradeOffs r={r} v={v} all />
+        {failed.length > 0 && <div className="ob-lines">{failed.map((c) => <Line key={c.text} tone="warn">{c.text}</Line>)}</div>}
+        <div className="ob-folds">
+          <Fold title="Full comparison" sub={`${v.months} months · ${plural(now.periods.length, 'paycheck')}`}>
+            <MetricList now={now} after={after} cost={rec.changes.reduce((t, c) => t + c.cost, 0)} reserve={rec.reserve} />
+          </Fold>
+          <Fold title="Each paycheck" sub="Your next 6">
+            <div className="ob-impact"><ImpactPreview impact={impact} title="Unassigned each paycheck" /></div>
+          </Fold>
+          <Fold title="Checks" sub={failed.length ? `${plural(failed.length, 'needs', 'need')} a look` : `All ${checks.length} passed`}>
+            <div className="ob-lines">{checks.map((c) => <Line key={c.text} tone={c.ok ? 'ok' : 'warn'}>{c.text}</Line>)}</div>
+          </Fold>
+          <Fold title="Where the money comes from">
+            <p className="ob-text">Over {v.months} months your Unassigned plus the extra money returned from Bills is {fmtMoney(totalNow)} now and {fmtMoney(totalAfter)} after{Math.abs(totalAfter - totalNow) >= 0.5 ? (totalAfter < totalNow ? `. The ${fmtMoney(round2(totalNow - totalAfter))} difference is loan interest` : `. The ${fmtMoney(round2(totalAfter - totalNow))} difference is interest saved`) : ': the same money'}. The {fmtMoney(round2(now.released - after.released))} that used to wait in Bills until the 1st reaches you at payday instead.</p>
+            {rec.reserve && <p className="ob-text">The reserve: {fundingText(now, after, rec.reserve)} It's set aside, not spent.</p>}
+          </Fold>
+          {rec.changes.length > 0 && (
+            <Fold title="Switch details">
+              {rec.changes.map((c, i) => (
+                <p key={c.key} className="ob-text">
+                  <b>{c.name}:</b> payments stay on the {dayName(c.fromDay)} until the {shortIso(c.from)} payment, which is paid on {shortIso(c.to)} ({Math.abs(c.shift)} {Math.abs(c.shift) === 1 ? 'day' : 'days'} {c.shift >= 0 ? 'later' : 'earlier'}); then on the {dayName(c.toDay)} every month.
+                  {r.checks[i]?.gap != null ? ` One gap between payments is ${r.checks[i].gap} days.` : ''}
+                  {c.okDays.length > 1 ? ` Days that work just as well: ${describeDays(c.okDays)}.` : ''}
+                  {c.kind === 'loan' ? ` Estimated switching cost: ${fmtMoney(Math.max(0, c.cost))} of interest.` : ''}
+                </p>
+              ))}
+            </Fold>
+          )}
+          {!relation && (
+            <Fold title="How sure is this?">
+              <p className="ob-text">
+                {st.optimal ? (st.method === 'exact' ? `Every combination of useful changes was checked (${st.combinations.toLocaleString()}). ` : 'The result reaches the best possible for the days you allow. ') : 'There were too many combinations to check them all, so this is the best found. '}
+                {st.leftOut ? `${plural(st.leftOut.changes, 'more change')} would add up to ${fmtMoney(Math.max(st.leftOut.min, st.leftOut.avg))} a paycheck, less than ${fmtMoney(MIN_GAIN)} all together, so ${st.leftOut.changes === 1 ? 'it was' : 'they were'} left out (see More options).` : ''}
+              </p>
+              {r.rec.reserveAfter > 0 && !rec.reserve && <p className="ob-text">A {fmtMoney(r.rec.reserveAfter)} smoothing reserve would cover the months these changes can't.</p>}
+            </Fold>
+          )}
+        </div>
       </div>
     </Sheet>
   );

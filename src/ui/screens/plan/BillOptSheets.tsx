@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  allowedDays, applyChange, confirmedChange, describeDays, dueDayLabel as dayName, measure, reserveFunding, optItems, planChange, reserveStartMonth, switchCheck, withPlan,
+  allowedDays, applyChange, confirmedChange, describeDays, dueDayLabel as dayName, measure, reserveFunding, optItems, planChange, reserveStartMonth, shortfall, switchCheck, withPlan,
   type DueDateChange, type OptItem,
 } from '../../../engine/billOpt';
-import { daysInMonth, fmtMonthLong, fmtShort, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
+import { daysInMonth, fmtMonthLong, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
 import { nextDueFor, nextUnpaidDue } from '../../../engine/loans';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { unassignedImpact } from '../../../state/impact';
@@ -11,19 +11,14 @@ import { openSheet } from '../../../state/sheets';
 import { update, useActive, useStore } from '../../../state/store';
 import { ImpactPreview } from '../../components/ImpactPreview';
 import { Sheet } from '../../components/Sheet';
-import { Note } from '../../components/bits';
 import { DateInput, Field, MoneyInput, Select, Switch } from '../../components/controls';
-import { IconAlert, IconCheckCircle } from '../../icons';
+import { BeforeAfterBars, Fold, fundingText, Line, plural, shortIso } from './BillOptParts';
 
 const DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({ value: i + 1, label: i + 1 === 31 ? '31st (last day)' : dayName(i + 1) }));
 const dom = (iso: IsoDate) => Number(iso.slice(8, 10));
 const dim = (iso: IsoDate) => daysInMonth(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)));
 /** Whether a date is the `day` of its month (short months use their last day). */
 const onDay = (iso: IsoDate, day: number) => dom(iso) === Math.min(day, dim(iso));
-
-function Check({ ok, children }: { ok: boolean; children: React.ReactNode }) {
-  return <div className={`check${ok ? '' : ' bad'}`}>{ok ? <IconCheckCircle /> : <IconAlert />}<span>{children}</span></div>;
-}
 
 // ---------- confirm a new due date ----------
 
@@ -55,15 +50,15 @@ function ConfirmChangeSheet({ change, onClose }: { change: DueDateChange; onClos
   if (!item || item.reason === 'not-monthly') problem = 'This bill no longer repeats monthly.';
   else if (item.reason === 'changing') problem = 'A switch for this bill is already under way.';
   else if (!isValidIso(from) || !isValidIso(to)) problem = 'Pick both dates.';
-  else if (from < today) problem = `Pick a payment that's still due (on or after ${fmtShort(parseISOToMs(today))}).`;
-  else if (item.kind === 'bill' && !onDay(from, item.day)) problem = `${fmtShort(parseISOToMs(from))} isn't one of its due dates (the ${dayName(item.day)}).`;
+  else if (from < today) problem = `Pick a payment that's still due (on or after ${shortIso(today)}).`;
+  else if (item.kind === 'bill' && !onDay(from, item.day)) problem = `${shortIso(from)} isn't one of its due dates (the ${dayName(item.day)}).`;
   else if (item.kind === 'loan' && (() => {
     const d = data.debts.find((x) => x.id === item.id)!;
     let due = nextUnpaidDue(d, today);
     for (let g = 0; g < 24 && due < from; g++) due = nextDueFor(d, due, today);
     return due !== from;
-  })()) problem = `${fmtShort(parseISOToMs(from))} isn't one of its upcoming due dates.`;
-  else if (!onDay(to, day)) problem = `${fmtShort(parseISOToMs(to))} isn't on the ${dayName(day)}.`;
+  })()) problem = `${shortIso(from)} isn't one of its upcoming due dates.`;
+  else if (!onDay(to, day)) problem = `${shortIso(to)} isn't on the ${dayName(day)}.`;
   else if (to < today) problem = 'The first payment on the new day has to be ahead.';
   else if (Math.abs(parseISOToMs(to) - parseISOToMs(from)) > 45 * 86400000) problem = 'That moves one payment more than 45 days. Check the dates with the company.';
   else if (day === item.day) problem = `It's already due on the ${dayName(day)}.`;
@@ -73,48 +68,64 @@ function ConfirmChangeSheet({ change, onClose }: { change: DueDateChange; onClos
     const c = confirmedChange(change, from, to, day);
     const after = withPlan(data, [c]);
     return {
-      c, impact: unassignedImpact(data, after, today, { count: 4 }), check: switchCheck(data, after, c, today, months),
+      c, impact: unassignedImpact(data, after, today, { count: 6 }), check: switchCheck(data, after, c, today, months),
       now: measure(data, today, months), m: measure(after, today, months),
     };
   }, [data, today, months, change, from, to, day, problem]);
 
   const allowed = item ? allowedDays(item.flex) : [];
-  const who = change.kind === 'loan' ? 'your lender has' : `${change.name} has`;
-  const confirmLabel = change.kind === 'loan' ? 'My lender confirmed these dates' : `${change.name} confirmed these dates`;
+  const lender = change.kind === 'loan';
+  const confirmLabel = lender ? 'My lender confirmed these dates' : `${change.name} confirmed these dates`;
+  const checks = live ? [
+    { ok: live.check.sameCount, text: live.check.sameCount ? 'Paid once in every pay cycle: nothing doubled or skipped.' : `Pay cycles that change: ${live.check.off.map((o) => `${shortIso(o.cycle)} (${o.before} → ${o.after})`).join(', ')}. Check the dates.` },
+    { ok: live.m.added <= live.now.added + 0.004, text: live.m.added <= live.now.added + 0.004 ? 'No shortfalls: every bill is paid on time without adding money to Bills.' : `${fmtMoney(round2(live.m.added - live.now.added))} more would have to be added to Bills.` },
+    { ok: live.m.unassignedMin >= live.now.unassignedMin - 0.004, text: `Lowest Unassigned: ${fmtMoney(live.now.unassignedMin)} → ${fmtMoney(live.m.unassignedMin)}.` },
+    { ok: live.m.equalMoves, text: live.m.equalMoves ? 'Both paychecks in a month still send the same amount to Bills.' : 'Paychecks in the same month would send different amounts.' },
+  ] : [];
+  const failed = checks.filter((c) => !c.ok);
   const save = () => {
     if (!live) return;
-    update((d) => { applyChange(d, live.c); }, { undo: `${change.name}: due on the ${dayName(day)} from ${fmtShort(parseISOToMs(to))}` });
+    update((d) => { applyChange(d, live.c); }, { undo: `${change.name}: due on the ${dayName(day)} from ${shortIso(to)}` });
     onClose();
   };
   return (
     <Sheet title="Confirm the new due date" eyebrow={change.name} onClose={onClose}
       footer={<button type="button" className="btn" disabled={!live || !confirmed} onClick={save}>Save the new due date</button>}>
-      <p className="sub body">Save this only after {who} confirmed it. Enter the dates {change.kind === 'loan' ? 'your lender' : 'they'} gave you; nothing changes until you save.</p>
-      <Field label="New due day" hint={item && !allowed.includes(day) ? `Outside the days you allow (${describeDays(allowed)}).` : undefined}>
-        {(id) => <Select id={id} value={day} options={DAY_OPTIONS} onChange={pickDay} />}
-      </Field>
-      <div className="fields two">
-        <Field label={`Payment due on the ${item ? dayName(item.day) : 'old day'}`}>{(id) => <DateInput id={id} value={from} onChange={(v) => { setTyped(true); setFrom(v); }} />}</Field>
-        <Field label="Is made on">{(id) => <DateInput id={id} value={to} onChange={(v) => { setTyped(true); setTo(v); }} />}</Field>
-      </div>
-      {problem ? <p className="sub danger-t">{problem}</p> : live && (
-        <>
-          <p className="sub body">
-            Payments stay on the {item ? dayName(item.day) : ''} until then; the {fmtShort(parseISOToMs(from))} payment is made on {fmtShort(parseISOToMs(to))}, then on the {dayName(day)} every month.
-            {live.check.gap != null ? ` The gap from the ${fmtShort(parseISOToMs(live.check.lastOld!))} payment is ${live.check.gap} days.` : ''}
-          </p>
-          <div className="checks">
-            <Check ok={live.check.sameCount}>{live.check.sameCount ? 'Paid once in every pay cycle: nothing doubled or skipped.' : `Pay cycles that change: ${live.check.off.map((o) => `${fmtShort(parseISOToMs(o.cycle))} (${o.before} → ${o.after})`).join(', ')}. Check the dates.`}</Check>
-            <Check ok={live.m.added <= live.now.added + 0.004}>{live.m.added <= live.now.added + 0.004 ? 'No money to add to Bills.' : `${fmtMoney(round2(live.m.added - live.now.added))} more would have to be added to Bills.`}</Check>
-            <Check ok={live.m.unassignedMin >= live.now.unassignedMin - 0.004}>Lowest Unassigned {fmtMoney(live.now.unassignedMin)} → {fmtMoney(live.m.unassignedMin)}</Check>
-            <Check ok={live.m.equalMoves}>{live.m.equalMoves ? 'Both paychecks in a month still move the same amount to Bills.' : 'Paychecks in the same month would move different amounts.'}</Check>
-          </div>
-          <ImpactPreview impact={live.impact} title="Unassigned each paycheck" />
-        </>
-      )}
-      <div className="field-row confirm-row">
-        <span className="strong">{confirmLabel}</span>
-        <Switch checked={confirmed} onChange={setConfirmed} label={confirmLabel} />
+      <div className="ob-sheet">
+        <p className="ob-text">Save this only after {lender ? 'your lender' : change.name} confirms it. Enter the dates {lender ? 'they' : 'the company'} gave you. Nothing changes until you save.</p>
+        <Field label="New due day" hint={item && !allowed.includes(day) ? `Outside the days you allow (${describeDays(allowed)}).` : undefined}>
+          {(id) => <Select id={id} value={day} options={DAY_OPTIONS} onChange={pickDay} />}
+        </Field>
+        <div className="fields two">
+          <Field label={`Payment due ${item ? `the ${dayName(item.day)}` : 'on the old day'}`}>{(id) => <DateInput id={id} value={from} onChange={(v) => { setTyped(true); setFrom(v); }} />}</Field>
+          <Field label="Is paid on">{(id) => <DateInput id={id} value={to} onChange={(v) => { setTyped(true); setTo(v); }} />}</Field>
+        </div>
+        {problem ? <Line tone="warn">{problem}</Line> : live && (
+          <>
+            <p className="ob-lead">The {shortIso(from)} payment is paid on {shortIso(to)}, then on the {dayName(day)} every month.</p>
+            <BeforeAfterBars now={live.now} after={live.m} />
+            {failed.map((c) => <Line key={c.text} tone="warn">{c.text}</Line>)}
+            <div className="ob-folds">
+              <Fold title="Checks" sub={failed.length ? `${plural(failed.length, 'needs', 'need')} a look` : `All ${checks.length} passed`}>
+                <div className="ob-lines">{checks.map((c) => <Line key={c.text} tone={c.ok ? 'ok' : 'warn'}>{c.text}</Line>)}</div>
+              </Fold>
+              <Fold title="Each paycheck" sub="Your next 6">
+                <div className="ob-impact"><ImpactPreview impact={live.impact} title="Unassigned each paycheck" /></div>
+              </Fold>
+              <Fold title="Switch details">
+                <p className="ob-text">
+                  Payments stay on the {item ? dayName(item.day) : 'old day'} until {shortIso(from)}. That payment is paid on {shortIso(to)}, {Math.abs(live.c.shift)} {Math.abs(live.c.shift) === 1 ? 'day' : 'days'} {live.c.shift >= 0 ? 'later' : 'earlier'}.
+                  {live.check.gap != null && live.check.lastOld ? ` The gap from the ${shortIso(live.check.lastOld)} payment is ${live.check.gap} days.` : ''}
+                  {' '}Over {months} months, Lowest Unassigned goes from {fmtMoney(live.now.unassignedMin)} to {fmtMoney(live.m.unassignedMin)} and the average from {fmtMoney(live.now.unassignedAvg)} to {fmtMoney(live.m.unassignedAvg)} per paycheck.
+                </p>
+              </Fold>
+            </div>
+          </>
+        )}
+        <div className="field-row confirm-row">
+          <span className="strong">{confirmLabel}</span>
+          <Switch checked={confirmed} onChange={setConfirmed} label={confirmLabel} />
+        </div>
       </div>
     </Sheet>
   );
@@ -136,43 +147,54 @@ function ConfirmReserveSheet({ amount, note, onClose }: { amount: number; note?:
   const ok = Number.isFinite(value) && value > 0;
   const live = useMemo(() => {
     if (!ok) return null;
-    const after = withPlan(data, [], { amount: round2(value), from });
+    const reserve = { amount: round2(value), from };
+    const after = withPlan(data, [], reserve);
     const now = measure(data, today, months), m = measure(after, today, months);
-    return { impact: unassignedImpact(data, after, today, { count: 4 }), now, m, f: reserveFunding(now, m, { amount: round2(value), from }) };
+    return { reserve, impact: unassignedImpact(data, after, today, { count: 6 }), now, m };
   }, [data, today, months, value, from, ok]);
+  const checks = live ? [
+    { ok: shortfall(live.now, live.m, live.reserve) <= live.now.added + 0.004, text: 'No shortfalls: every bill is paid on time.' },
+    { ok: live.m.unassignedMin >= live.now.unassignedMin - 0.004, text: `Lowest Unassigned: ${fmtMoney(live.now.unassignedMin)} → ${fmtMoney(live.m.unassignedMin)}.` },
+    { ok: live.m.released <= live.now.released + 0.004, text: `Extra money returned from Bills over ${months} months: ${fmtMoney(live.now.released)} → ${fmtMoney(live.m.released)}. It reaches you at payday instead.` },
+    { ok: live.m.equalMoves, text: live.m.equalMoves ? 'Both paychecks in a month still send the same amount to Bills.' : 'Paychecks in the same month would send different amounts.' },
+  ] : [];
+  const failed = checks.filter((c) => !c.ok);
   const save = () => {
     update((d) => { d.settings.reserve = { amount: round2(value), from }; }, { undo: `Smoothing reserve: ${fmtMoney(value)}` });
     onClose();
   };
   return (
-    <Sheet title="Smoothing reserve" eyebrow="Bills account" onClose={onClose}
+    <Sheet title="Keep a smoothing reserve" eyebrow="Bills account" onClose={onClose}
       footer={<button type="button" className="btn" disabled={!live} onClick={save}>Keep {ok ? fmtMoney(value) : 'it'} in Bills</button>}>
-      <p className="sub body">Extra kept in the Bills account from {fmtMonthLong(from)} on. Bills due before the paycheck that covers them are paid from it, and it fills back up by the end of the month, so every paycheck moves an even share.</p>
-      {note && <Note tone="info">{note}</Note>}
-      <Field label="Amount" hint="Bill Optimization suggests the smallest amount that covers every month.">
-        {(id) => <MoneyInput id={id} value={Number.isFinite(value) ? value : null} onChange={setValue} />}
-      </Field>
-      {live && (
-        <>
-          <div className="checks">
-            <Check ok={live.m.unassignedMin >= live.now.unassignedMin - 0.004}>Lowest Unassigned {fmtMoney(live.now.unassignedMin)} → {fmtMoney(live.m.unassignedMin)}</Check>
-            <Check ok={live.m.released <= live.now.released + 0.004}>Comes back on the 1st: {fmtMoney(live.now.released)} → {fmtMoney(live.m.released)}</Check>
-            <Check ok={live.m.equalMoves}>{live.m.equalMoves ? 'Both paychecks in a month still move the same amount to Bills.' : 'Paychecks in the same month would move different amounts.'}</Check>
-          </div>
-          <Note tone="info">
-            {live.f.fromExtra >= round2(value) - 0.005
-              ? <>It comes out of the {fmtMoney(live.f.extra)} extra handed back on {fmtShort(parseISOToMs(live.f.on))}{live.f.left > 0.004 ? <>; {fmtMoney(live.f.left)} of it is still yours to move out</> : null}.</>
-              : live.f.fromExtra > 0.004
-                ? <>On {fmtShort(parseISOToMs(live.f.on))}, keep {fmtMoney(live.f.fromExtra)} of that day's extra in Bills and add {fmtMoney(live.f.add)}.</>
-                : <>On {fmtShort(parseISOToMs(live.f.on))}, add {fmtMoney(value)} to the Bills account.</>}
-            {from === today.slice(0, 7) && live.f.fromExtra > 0.004 ? <> If you already moved that extra out, move it back.</> : null}
-          </Note>
-          <ImpactPreview impact={live.impact} title="Unassigned each paycheck" />
-        </>
-      )}
-      {current && (
-        <button type="button" className="btn ghost danger-t" onClick={() => { update((d) => { delete d.settings.reserve; }, { undo: 'Smoothing reserve off' }); onClose(); }}>Turn the reserve off</button>
-      )}
+      <div className="ob-sheet">
+        <p className="ob-text">Money you set aside in the Bills account from {fmtMonthLong(from)}. It pays bills that come due before their paycheck and refills by the end of the month, so each paycheck sends an even share.</p>
+        <Line tone="info">Set aside, not spent: it stays yours. It isn't a bill, and turning it off returns it on the next 1st.</Line>
+        {note && <Line tone="info">{note}</Line>}
+        <Field label="Amount" hint="The suggested amount is the smallest that covers every month.">
+          {(id) => <MoneyInput id={id} value={Number.isFinite(value) ? value : null} onChange={setValue} />}
+        </Field>
+        {live && (
+          <>
+            <div className="ob-callout">
+              <span className="ob-eyebrow">Where it comes from</span>
+              <p className="ob-text">{fundingText(live.now, live.m, live.reserve)}{from === today.slice(0, 7) && reserveFunding(live.now, live.m, live.reserve).fromExtra > 0.004 ? ' If you already moved that money out, move it back.' : ''}</p>
+            </div>
+            <BeforeAfterBars now={live.now} after={live.m} />
+            {failed.map((c) => <Line key={c.text} tone="warn">{c.text}</Line>)}
+            <div className="ob-folds">
+              <Fold title="Checks" sub={failed.length ? `${plural(failed.length, 'needs', 'need')} a look` : `All ${checks.length} passed`}>
+                <div className="ob-lines">{checks.map((c) => <Line key={c.text} tone={c.ok ? 'ok' : 'warn'}>{c.text}</Line>)}</div>
+              </Fold>
+              <Fold title="Each paycheck" sub="Your next 6">
+                <div className="ob-impact"><ImpactPreview impact={live.impact} title="Unassigned each paycheck" /></div>
+              </Fold>
+            </div>
+          </>
+        )}
+        {current && (
+          <button type="button" className="btn ghost danger-t" onClick={() => { update((d) => { delete d.settings.reserve; }, { undo: 'Smoothing reserve off' }); onClose(); }}>Turn the reserve off</button>
+        )}
+      </div>
     </Sheet>
   );
 }
@@ -200,7 +222,8 @@ function DueFlexSheet({ item, onClose }: { item: OptItem; onClose: () => void })
   };
   return (
     <Sheet title={item.name} eyebrow="Due date" onClose={onClose} footer={<button type="button" className="btn" onClick={save}>Save</button>}>
-      <p className="sub body">Due on the {dayName(item.day)} · {fmtMoney(item.amount)}. Bill Optimization only suggests new days for bills whose due date can change, and only days the company allows.</p>
+      <div className="ob-sheet">
+      <p className="ob-text">Due on the {dayName(item.day)} · {fmtMoney(item.amount)}. Suggestions only move bills whose due date can change, and only to days the company allows.</p>
       <div className="field-row"><span className="strong">Its due date can change</span><Switch checked={movable} onChange={setMovable} label="Its due date can change" /></div>
       {movable && (
         <>
@@ -211,11 +234,12 @@ function DueFlexSheet({ item, onClose }: { item: OptItem; onClose: () => void })
                 <Field label="From">{(id) => <Select id={id} value={from} options={DAY_OPTIONS} onChange={setFrom} />}</Field>
                 <Field label="To">{(id) => <Select id={id} value={to} options={DAY_OPTIONS} onChange={setTo} />}</Field>
               </div>
-              <p className="sub">Allowed: {describeDays(allowedDays({ from, to }))}{from > to ? ' (through the end of the month and into the next)' : ''}.</p>
+              <p className="ob-small">Allowed: {describeDays(allowedDays({ from, to }))}{from > to ? ' (through the end of the month and into the next)' : ''}.</p>
             </>
-          ) : <p className="sub">Any day from the 1st to the 31st. The 29th–31st fall on the last day of shorter months; turn on "Only some days" if the company limits them (many allow the 1st–28th).</p>}
+          ) : <p className="ob-small">Any day from the 1st to the 31st. The 29th–31st fall on the last day of shorter months. Turn on "Only some days" if the company limits them (many allow the 1st–28th).</p>}
         </>
       )}
+      </div>
     </Sheet>
   );
 }
