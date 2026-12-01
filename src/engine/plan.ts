@@ -3,7 +3,7 @@
  * buildPlanRange), ported exactly. With all fixes off it reproduces v117 to the cent.
  */
 import {
-  addDaysMs, addMonthsKey, isoDate, monthEndMs, monthIndex, monthKeyFromIndex, monthStartMs,
+  addDaysMs, addMonthsKey, DAY_MS, isoDate, monthEndMs, monthIndex, monthKeyFromIndex, monthStartMs,
   normalizeISODateLoose, type IsoDate, type MonthKey,
 } from './dates';
 import { ceil2, round2 } from './money';
@@ -92,6 +92,82 @@ interface MonthCore {
   paydays: number[];
 }
 
+/** One month's bills and paydays, day by day (index 0 is the 1st), plus what the month starts with and must carry. */
+export interface TransferInput {
+  dayBills: ArrayLike<number>;
+  isPay: ArrayLike<boolean>;
+  /** Number of paydays in the month. */
+  N: number;
+  /** Should have at the start: bills before the first payday + cushion (+ reserve). */
+  AS2: number;
+  /** Next month's AS2, which this month's paychecks have to leave behind. */
+  TargetCarry: number;
+  TB1: number;
+  cushion: number;
+  /** The most one payday can send to Bills: the smallest paycheck minus the Savings move. */
+  maxBills: number;
+}
+
+export interface TransferMath {
+  /** An even share: (bills + carry − what's already there) ÷ paydays. */
+  nominal: number;
+  /** The least each payday can move so the account never dips under the cushion before the next payday. */
+  minForCushion: number;
+  desired: number;
+  /** The Bills move each payday: the larger of the two, capped by what a paycheck can send. */
+  billsPerPaycheck: number;
+  /** Money the account needs at the start of the month that the paychecks can't move in time. */
+  extraFunding: number;
+}
+
+/** v117's per-month transfer math (the heart of computeAS2ForMonth), shared by the plan and Bill Optimization. */
+export function transferMath(x: TransferInput): TransferMath {
+  const { dayBills, isPay, N, TargetCarry, TB1, cushion, maxBills } = x;
+  const seed = round2(x.AS2);
+  const b0 = round2(seed - cushion);
+  const nominal = N > 0 ? ceil2(Math.max(0, TargetCarry + TB1 - seed) / N) : 0;
+  let minForCushion = 0;
+  if (N > 0) {
+    let D = 0, W = 0, maxReq = 0;
+    for (let i = 0; i < dayBills.length; i++) {
+      if (isPay[i]) D += 1;
+      W += dayBills[i];
+      if (D > 0) {
+        const req = (W - b0) / D;
+        if (req > maxReq) maxReq = req;
+      }
+    }
+    minForCushion = ceil2(Math.max(0, maxReq));
+  }
+  const desired = Math.max(nominal, minForCushion);
+  const billsPerPaycheck = Math.min(desired, maxBills);
+  let extraFunding = 0;
+  if (N > 0) {
+    let D = 0, W = 0, maxNeed = 0;
+    for (let i = 0; i < dayBills.length; i++) {
+      if (isPay[i]) D += 1;
+      W += dayBills[i];
+      const need = W - (b0 + billsPerPaycheck * D);
+      if (need > maxNeed) maxNeed = need;
+    }
+    const endWithoutExtra = round2(seed + billsPerPaycheck * N - TB1);
+    extraFunding = ceil2(Math.max(Math.max(0, maxNeed), Math.max(0, TargetCarry - endWithoutExtra)));
+  } else {
+    extraFunding = ceil2(Math.max(0, TargetCarry - round2(seed - TB1)));
+  }
+  return { nominal, minForCushion, desired, billsPerPaycheck, extraFunding };
+}
+
+/**
+ * The smoothing reserve kept in the Bills account in a month (0 before it starts). It sits on top of what the
+ * month needs, so bills due before the paycheck that covers them can be paid from it; it refills by month end.
+ */
+export function reserveFor(s: Pick<Settings, 'reserve'>, mk: MonthKey): number {
+  const r = s.reserve;
+  if (!r || !(Number(r.amount) > 0) || typeof r.from !== 'string' || mk < r.from) return 0;
+  return round2(Number(r.amount));
+}
+
 export class PlanEngine {
   readonly data: AppData;
   readonly opts: EngineOptions;
@@ -123,7 +199,7 @@ export class PlanEngine {
     const P1 = paydays.length > 0 ? paydays[0] : addDaysMs(end, 1);
     let pre = 0;
     for (const [ms, list] of occ) if (ms < P1) for (const it of list) pre += Number(it.amount);
-    c = { mk, ledgerBills, occ, xocc, eocc, TB1: round2(tb1), AS2: round2(pre + Number(s.cushion || 0)), pre: round2(pre), paydays };
+    c = { mk, ledgerBills, occ, xocc, eocc, TB1: round2(tb1), AS2: round2(pre + Number(s.cushion || 0) + reserveFor(s, mk)), pre: round2(pre), paydays };
     this.cores.set(mk, c);
     return c;
   }
@@ -199,7 +275,10 @@ export class PlanEngine {
       const monthStart = monthStartMs(mk), monthEnd = monthEndMs(mk);
       const startBills = billsStart, startSavings = savingsStart;
       const AS2 = c.AS2;
-      const TargetCarry = this.core(nextMk).AS2;
+      // The carry keeps this month's reserve: a reserve that starts next month is set aside on its 1st (from the extra
+      // handed back that day, or added), never charged to this month's paychecks after the fact.
+      const rCur = reserveFor(s, mk), rNext = reserveFor(s, nextMk);
+      const TargetCarry = rCur === rNext ? this.core(nextMk).AS2 : round2(this.core(nextMk).AS2 - rNext + rCur);
       const TB1 = c.TB1;
       const capInfo = getPayCapInfoForMonth(mk, s, c.paydays);
       const paydays = capInfo.paydays;
@@ -208,7 +287,6 @@ export class PlanEngine {
       const nextPaydayAfterLast = lastPayday != null ? nextPaydayAfterMs(lastPayday, s) : null;
       const seedForPlanning = round2(AS2);
       const cushion = Number(s.cushion || 0);
-      const b0 = round2(seedForPlanning - cushion);
       const N = paydays.length;
       const paydaySet = new Set(paydays);
 
@@ -220,40 +298,16 @@ export class PlanEngine {
 
       const cap = Number(capInfo.minCap || 0);
       const maxBillsPerPaycheck = Math.max(0, round2(cap - (fixes.savingsCents ? savingsForCap : savingsPerPaycheck)));
-      const totalNeeded = Math.max(0, TargetCarry + TB1 - seedForPlanning);
-      const nominalBillsPerPaycheck = N > 0 ? ceil2(totalNeeded / N) : 0;
-
-      let minBillsPerPaycheckForCushion = 0;
-      if (N > 0) {
-        let D = 0, W = 0, maxReq = 0;
-        for (let t = monthStart; t <= monthEnd; t = addDaysMs(t, 1)) {
-          if (paydaySet.has(t)) D += 1;
-          for (const it of c.occ.get(t) || []) W += Number(it.amount);
-          if (D > 0) {
-            const req = (W - b0) / D;
-            if (req > maxReq) maxReq = req;
-          }
-        }
-        minBillsPerPaycheckForCushion = ceil2(Math.max(0, maxReq));
-      }
-      const desiredBillsPerPaycheck = Math.max(nominalBillsPerPaycheck, minBillsPerPaycheckForCushion);
-      const billsPerPaycheck = Math.min(desiredBillsPerPaycheck, maxBillsPerPaycheck);
-
-      let extraFunding = 0;
-      if (N > 0) {
-        let D = 0, W = 0, maxNeed = 0;
-        for (let t = monthStart; t <= monthEnd; t = addDaysMs(t, 1)) {
-          if (paydaySet.has(t)) D += 1;
-          for (const it of c.occ.get(t) || []) W += Number(it.amount);
-          const need = W - (b0 + billsPerPaycheck * D);
-          if (need > maxNeed) maxNeed = need;
-        }
-        const endWithoutExtra = round2(seedForPlanning + billsPerPaycheck * N - TB1);
-        extraFunding = ceil2(Math.max(Math.max(0, maxNeed), Math.max(0, TargetCarry - endWithoutExtra)));
-      } else {
-        const endWithoutExtra = round2(seedForPlanning - TB1);
-        extraFunding = ceil2(Math.max(0, TargetCarry - endWithoutExtra));
-      }
+      const dayBills = new Array<number>(Math.round((monthEnd - monthStart) / DAY_MS) + 1).fill(0);
+      const isPay = new Array<boolean>(dayBills.length).fill(false);
+      for (const [ms, list] of c.occ) for (const it of list) dayBills[Math.round((ms - monthStart) / DAY_MS)] += Number(it.amount);
+      for (const p of paydays) isPay[Math.round((p - monthStart) / DAY_MS)] = true;
+      const tm = transferMath({ dayBills, isPay, N, AS2: seedForPlanning, TargetCarry, TB1, cushion, maxBills: maxBillsPerPaycheck });
+      const nominalBillsPerPaycheck = tm.nominal;
+      const minBillsPerPaycheckForCushion = tm.minForCushion;
+      const desiredBillsPerPaycheck = tm.desired;
+      const billsPerPaycheck = tm.billsPerPaycheck;
+      const extraFunding = tm.extraFunding;
 
       const seedWanted = round2(seedForPlanning + extraFunding);
       const billsStartSurplus = round2(Math.max(0, billsStart - seedWanted));

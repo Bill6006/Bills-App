@@ -111,12 +111,19 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const variable = kind === 'bill' && amountType === 'variable';
   const upcoming = variable ? upcomingOverrides({ ...(item ?? { id: '', name: '', amount: 0, rule }), amountType: 'variable', overrides }, today) : [];
   const dropped = kind === 'bill' && amountType === 'fixed' ? Object.keys(item?.overrides ?? {}).length : 0;
+  // A confirmed due-date change stays with the bill (it keeps past months right), unless you change the schedule here
+  // before the switch has happened, which replaces it. Bill Optimization limits always stay.
+  const switching = kind === 'bill' && item?.dateChange && item.dateChange.to >= today ? item.dateChange : undefined;
+  const ruleChanged = !!item && JSON.stringify(item.rule) !== JSON.stringify(rule);
+  const keepChange = kind === 'bill' && item?.dateChange && !(switching && ruleChanged) ? item.dateChange : undefined;
   const draft: RecurringItem = {
     id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
     ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
     ...(kind === 'bill' && payMethod ? { payMethod } : {}),
     ...(kind === 'bill' && payAccount ? { payAccount } : {}),
     ...(variable ? { amountType: 'variable' as const, ...(Object.keys(overrides).length ? { overrides } : {}) } : {}),
+    ...(keepChange ? { dateChange: keepChange } : {}),
+    ...(kind === 'bill' && item?.dueFlex ? { dueFlex: item.dueFlex } : {}),
   };
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
@@ -184,6 +191,13 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
         </div>
       )}
       <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} /></div>
+      {switching && (
+        <Note tone={ruleChanged ? 'warn' : 'info'}>
+          {ruleChanged
+            ? <>Saving a new schedule cancels the due-date switch you confirmed (the {fmtShort(parseISOToMs(switching.from))} payment on {fmtShort(parseISOToMs(switching.to))}).</>
+            : <>Switching due dates: the payment due {fmtShort(parseISOToMs(switching.from))} is made on {fmtShort(parseISOToMs(switching.to))}, then this schedule takes over.</>}
+        </Note>
+      )}
       <Note tone="info">
         {describeRule(rule)}. {c.note}
         {next.length > 0 && <><br />Next: {next.map((ms) => fmtDow(ms)).join(' · ')}</>}

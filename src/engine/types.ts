@@ -33,7 +33,26 @@ export interface RecurringItem {
    * rest. Used by every calculation through the bill's occurrences.
    */
   overrides?: Record<IsoDate, number>;
+  /** Bills only: a due-date change you confirmed, so the plan keeps the old day until the switch and the new day after. */
+  dateChange?: DateChange;
+  /** Bills only: whether Bill Optimization may suggest another due day, and which days the company allows. */
+  dueFlex?: DueFlex;
 }
+
+/**
+ * A confirmed due-date change: payments due before `from` follow `was`; the payment due on `from` is made on `to`
+ * instead; from `to` on, the item's own rule applies. Nothing is paid twice and nothing is skipped.
+ */
+export interface DateChange { was: Rule; from: IsoDate; to: IsoDate }
+
+/** A loan's confirmed due-date change: due dates before `from` were on `wasDay`; the one due `from` moved to `to`. */
+export interface DueChange { wasDay: number; from: IsoDate; to: IsoDate }
+
+/**
+ * Bill Optimization limits for one bill or loan. `fixed`: its due date can't change. `from`–`to`: the days of the month
+ * the company allows (inclusive; wraps past the month end when `from` is after `to`). Left out: any day from 1 to 28.
+ */
+export interface DueFlex { fixed?: boolean; from?: number; to?: number }
 
 /** Where a bill is paid from, set up in Settings. Shown as its short form (e.g. "CC") on bills; the plan never reads it. */
 export interface PayAccount { id: string; name: string; short: string }
@@ -96,6 +115,11 @@ export interface Settings {
   otherIncomes: RecurringItem[];
   transferSplit: TransferSplit;
   savings: { monthlyGoal: number; timelineMonths: number };
+  /**
+   * Smoothing reserve: extra kept in the Bills account from month `from` on. Bills due before the paycheck that
+   * covers them are paid from it and it refills by month end, so the Bills move stays even. Left out: none.
+   */
+  reserve?: { amount: number; from: MonthKey };
 }
 
 export interface DebtPayment {
@@ -138,6 +162,10 @@ export interface Debt {
   autoPaidThrough: IsoDate;
   /** When you last confirmed the balance yourself (e.g. typed it in from your lender). */
   balanceAsOf?: IsoDate;
+  /** A due-date change you confirmed with the lender (dueDay is the new day). */
+  dueChange?: DueChange;
+  /** Bill Optimization limits for this loan's due date. */
+  dueFlex?: DueFlex;
 }
 
 export const MISC_ID = '__misc__';
@@ -280,6 +308,8 @@ export interface Prefs {
   lastSpendCategory: string;
   /** Payment accounts a bill can be labeled with (Settings › Payment accounts). */
   payAccounts: PayAccount[];
+  /** Bill Optimization: how many months to simulate. */
+  billOptMonths?: 12 | 24;
 }
 
 export interface AppData {

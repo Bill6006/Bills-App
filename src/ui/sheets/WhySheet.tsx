@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { addMonthsKey, fmtDow, fmtMonthLong, fmtRange, fmtShort, monthIndex, parseISOToMs, parseMonthKey, monthLong, type MonthKey } from '../../engine/dates';
 import { fmtMoney, round2 } from '../../engine/money';
-import type { PlanEngine } from '../../engine/plan';
+import { reserveFor, type PlanEngine } from '../../engine/plan';
 import { occurrencesForRange } from '../../engine/schedule';
 import { periodSpendingLimit, snapshotForRange } from '../../engine/spending';
 import { spendTotals } from '../../state/spendingModels';
@@ -46,6 +46,7 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
     const mk = topic.kind === 'needed' ? topic.mk : today.slice(0, 7);
     const plan = engine.plan(mk);
     const firstPay = plan.paydays[0];
+    const reserve = reserveFor(s, mk);
     if (topic.kind === 'needed') {
       title = `Needed on ${fmtShort(plan.monthStart)}`;
       value = plan.seedWanted;
@@ -53,6 +54,7 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
         <div className="formula">
           <Row label="Bills before the first payday" sub={firstPay ? `Due before ${fmtDow(firstPay)}` : 'No payday this month'} amount={plan.prePaycheckTotal} />
           <Row op="+" label="Cushion" sub="Your safety buffer" amount={s.cushion} />
+          {reserve > 0 && <Row op="+" label="Smoothing reserve" sub="Pays bills due before their paycheck; refills by month end" amount={reserve} />}
           {plan.extraFunding > 0.009 && <Row op="+" label="Extra the paychecks can't cover" amount={plan.extraFunding} />}
           <Row op="=" label={`Should have on ${fmtShort(plan.monthStart)}`} amount={plan.seedWanted} result />
         </div>
@@ -68,7 +70,7 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
       body = (
         <>
           <div className="formula">
-            <Row label={`Should have on ${fmtShort(plan.monthStart)}`} sub={`Bills before ${firstPay ? fmtShort(firstPay) : 'month end'} + ${fmtMoney(s.cushion)} cushion${plan.extraFunding > 0.009 ? ' + extra' : ''}`} amount={plan.seedWanted} />
+            <Row label={`Should have on ${fmtShort(plan.monthStart)}`} sub={`Bills before ${firstPay ? fmtShort(firstPay) : 'month end'} + ${fmtMoney(s.cushion)} cushion${reserve > 0 ? ` + ${fmtMoney(reserve)} reserve` : ''}${plan.extraFunding > 0.009 ? ' + extra' : ''}`} amount={plan.seedWanted} />
             <Row op="+" label="Moved in on paydays" sub={payDates.length ? payDates.join(', ') : 'No payday yet this month'} amount={inMoves} />
             <Row op="−" label="Bills paid so far" sub={names.length ? list(names) : 'None yet'} amount={billsPaid} />
             <Row op="=" label="Should have today" sub={fmtDow(todayMs)} amount={value} result />
@@ -91,8 +93,8 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
       <>
         <div className="formula">
           <Row label={`${mname(topic.mk)}'s bills`} sub={`${billCount - loanCount} bill payment${billCount - loanCount === 1 ? '' : 's'}${loanCount ? ` + ${loanCount} loan payment${loanCount === 1 ? '' : 's'}` : ''}`} amount={plan.TB1} />
-          <Row op="+" label={`Carry into ${mname(nextMk)}`} sub={`Bills before ${nextPlan.paydays[0] ? fmtShort(nextPlan.paydays[0]) : 'its first payday'}, plus ${fmtMoney(s.cushion)} cushion`} amount={plan.TargetCarry} />
-          <Row op="−" label={`Already there on ${fmtShort(plan.monthStart)}`} sub="Bills before the first payday, plus cushion" amount={plan.AS2} />
+          <Row op="+" label={`Carry into ${mname(nextMk)}`} sub={`Bills before ${nextPlan.paydays[0] ? fmtShort(nextPlan.paydays[0]) : 'its first payday'}, plus ${fmtMoney(s.cushion)} cushion${reserveFor(s, topic.mk) > 0 ? ' and reserve' : ''}`} amount={plan.TargetCarry} />
+          <Row op="−" label={`Already there on ${fmtShort(plan.monthStart)}`} sub={`Bills before the first payday, plus cushion${reserveFor(s, topic.mk) > 0 ? ' and reserve' : ''}`} amount={plan.AS2} />
           <Row op="÷" label={`${N} payday${N === 1 ? '' : 's'}`} sub={plan.paydays.map((p) => fmtShort(p)).join(' and ')} amount={plan.nominalBillsPerPaycheck} result />
         </div>
         {plan.minBillsPerPaycheckForCushion > plan.nominalBillsPerPaycheck + 0.004 && (

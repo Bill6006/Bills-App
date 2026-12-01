@@ -1,6 +1,8 @@
 /** Fills in anything missing from saved or backed-up data so older saves keep working as the app grows. */
 import { isMonthKey, type IsoDate } from '../engine/dates';
-import { isPayMethod, PAY_ACCOUNT_SHORT_MAX, type AppData, type DebtPayment, type PayAccount } from '../engine/types';
+import { isPayMethod, PAY_ACCOUNT_SHORT_MAX, type AppData, type DebtPayment, type DueFlex, type PayAccount } from '../engine/types';
+import { validDateChange } from '../engine/schedule';
+import { validDueChange } from '../engine/loans';
 import { DEFAULT_PAY, DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
 import { cleanVariable } from '../engine/variableBills';
 
@@ -21,6 +23,26 @@ function cleanPayAccounts(v: unknown): PayAccount[] {
   return out;
 }
 
+/** Bill Optimization limits, kept only when they make sense (days 1–31; `fixed` only when true). */
+function cleanFlex(v: unknown): DueFlex | undefined {
+  if (!isObj(v)) return undefined;
+  const day = (x: unknown) => (Number.isInteger(x) && (x as number) >= 1 && (x as number) <= 31 ? (x as number) : undefined);
+  const out: DueFlex = {};
+  if (v.fixed === true) out.fixed = true;
+  const from = day(v.from), to = day(v.to);
+  if (from != null && to != null) { out.from = from; out.to = to; }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Drops a key whose value isn't usable; keeps the object as it is otherwise. */
+function keepIf<T extends Obj>(o: T, key: string, cleaned: unknown): T {
+  if (!(key in o)) return o;
+  if (cleaned !== undefined) return o[key] === cleaned ? o : { ...o, [key]: cleaned };
+  const rest = { ...o };
+  delete rest[key];
+  return rest;
+}
+
 export function upgradeData(raw: unknown, today: IsoDate): AppData {
   const base = makeDefaultData(today);
   if (!isObj(raw)) return base;
@@ -38,22 +60,28 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     transferSplit: { ...base.settings.transferSplit, ...(isObj(s.transferSplit) ? s.transferSplit : {}) },
     savings: { ...base.settings.savings, ...(isObj(s.savings) ? s.savings : {}) },
   };
+  // A smoothing reserve stays only with an amount above zero and a start month.
+  const r0 = (s as Obj).reserve;
+  if (isObj(r0) && Number.isFinite(Number(r0.amount)) && Number(r0.amount) > 0 && isMonthKey(r0.from)) settings.reserve = { amount: Math.round(Number(r0.amount) * 100) / 100, from: r0.from };
+  else delete settings.reserve;
   const prefs = { ...DEFAULT_PREFS, ...(isObj(r.prefs) ? r.prefs : {}) } as AppData['prefs'];
   prefs.paydayChecks = isObj(prefs.paydayChecks) ? prefs.paydayChecks : {};
   prefs.graphHiddenIds = arr<string>(prefs.graphHiddenIds);
   prefs.payAccounts = cleanPayAccounts(isObj(r.prefs) ? (r.prefs as Obj).payAccounts : undefined);
-  const debts = arr<AppData['debts'][number]>(r.debts).map((d) => ({
+  if (prefs.billOptMonths !== 12 && prefs.billOptMonths !== 24) delete prefs.billOptMonths;
+  const debts = arr<AppData['debts'][number]>(r.debts).map((d) => keepIf(keepIf({
     ...d,
     payments: arr<DebtPayment>(d.payments),
     autoPay: typeof d.autoPay === 'boolean' ? d.autoPay : true,
     autoPaidThrough: typeof d.autoPaidThrough === 'string' && d.autoPaidThrough ? d.autoPaidThrough : today,
     interestStartDate: d.interestStartDate || '',
-  }));
+  } as AppData['debts'][number] & Obj, 'dueChange', validDueChange(d.dueChange) ?? undefined), 'dueFlex', cleanFlex(d.dueFlex)));
   // A bill's payment method stays only if it's one the app knows; its payment account only if it's an id; its amount
   // type and one-time amounts only when they make sense.
   const bills = arr<AppData['bills'][number]>(r.bills).map((raw) => {
     if (!isObj(raw)) return raw;
-    const b = cleanVariable(raw);
+    // A due-date change and Bill Optimization limits stay only when they're usable.
+    const b = keepIf(keepIf(cleanVariable(raw) as AppData['bills'][number] & Obj, 'dateChange', validDateChange(raw.dateChange) ?? undefined), 'dueFlex', cleanFlex(raw.dueFlex));
     const badMethod = 'payMethod' in b && !isPayMethod(b.payMethod);
     const badAccount = 'payAccount' in b && !(typeof b.payAccount === 'string' && b.payAccount);
     if (!badMethod && !badAccount) return b;

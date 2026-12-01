@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { addDaysMs, fmtMedium, fmtMonthLong, fmtRange, fmtShort, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { loanOutlook } from '../../../engine/loans';
@@ -15,7 +15,7 @@ import { Chip, Note } from '../../components/bits';
 import { Field, MoneyInput, Segmented, TextInput } from '../../components/controls';
 import { openImport } from '../../sheets/ImportSheet';
 import {
-  IconCard, IconChevronRight, IconDollar, IconDownload, IconEnvelope, IconFile, IconFlask, IconGear, IconReceipt, IconShield, IconTrend,
+  IconCalendar, IconCard, IconChevronRight, IconDollar, IconDownload, IconEnvelope, IconFile, IconFlask, IconGear, IconReceipt, IconShield, IconTrend,
 } from '../../icons';
 import { BillsPage, BudgetsPage } from './Bills';
 import { IncomePage } from './Income';
@@ -25,6 +25,8 @@ import { PlanHeader } from './common';
 import { BankPage } from './BankPage';
 import { SyncPage } from './SyncPage';
 import { PayAccountsCard } from './PayAccounts';
+import { BillOptPage } from './BillOpt';
+import { pinches, reserveStartMonth } from '../../../engine/billOpt';
 import { syncAvailable } from '../../../sync/config';
 import { syncedAgo, turnOff, useSync, type SyncView } from '../../../sync/sync';
 import { IconRefresh } from '../../icons';
@@ -43,6 +45,7 @@ export function Plan({ parts }: { parts: string[] }) {
     case 'backup': return <BackupPage />;
     case 'sync': return <SyncPage />;
     case 'bank': return <BankPage />;
+    case 'optimize': return <BillOptPage />;
     default: return <Hub />;
   }
 }
@@ -77,6 +80,8 @@ function Hub() {
   const lastPayoff = active.reduce((m, d) => { const p = loanOutlook(d, today).payoffMk; return p && p > m ? p : m; }, '');
   const backupAge = data.meta.lastBackupAt ? Math.floor((Date.now() - Date.parse(data.meta.lastBackupAt)) / 86400000) : null;
   const sync = useSync();
+  // The biggest extra Bills move due dates cause in the next 12 months (from the plan already on screen).
+  const pinch = useMemo(() => pinches(data, today, 12, engine).reduce<{ extra: number } | null>((m, p) => (!m || p.extra > m.extra ? p : m), null), [data, today, engine]);
 
   return (
     <div className="page page-narrow">
@@ -109,6 +114,9 @@ function Hub() {
           value={active.length ? fmtMoney(owed) : data.debts.length ? 'All paid off' : 'None'} sub={active.length ? (lastPayoff ? `Debt-free ${fmtMonthLong(lastPayoff)}` : 'Check the payment') : undefined} />
         <Tile icon={<IconShield />} tone="w" title="Safety net" to="/plan/safety"
           value={`${fmtMoney(s.cushion)} cushion`} sub={s.pocket.minimumSurvival > 0 ? `Warn under ${fmtMoney(s.pocket.minimumSurvival)}` : 'No minimum set'} />
+        <Tile icon={<IconCalendar />} tone="b" title="Bill Optimization" to="/plan/optimize"
+          value={pinch ? `Up to ${fmtMoney(pinch.extra)} more a paycheck` : 'Bills are spread well'}
+          sub={pinch ? 'By moving due dates or a reserve' : 'Every paycheck moves an even share'} />
         <Tile icon={<IconFile />} tone="p" title="Bank import" to="/plan/bank"
           value={data.bank.lastImportAt ? `Imported ${fmtShort(Date.parse(data.bank.lastImportAt))}` : 'Not set up'}
           sub={data.bank.txns.some((t) => t.status === 'review') ? `${data.bank.txns.filter((t) => t.status === 'review').length} to review` : 'Files purchases for you'} />
@@ -155,6 +163,16 @@ function SafetyPage() {
         <Field label="Cushion in the Bills account" hint="Always kept on top of what bills need, so a bill that comes in a little high is covered. It's part of what the Bills account should have.">
           {(id) => <MoneyInput id={id} value={s.cushion} onChange={(v) => Number.isFinite(v) && update((d) => { d.settings.cushion = Math.max(0, round2(v)); })} />}
         </Field>
+      </section>
+      <section className="card">
+        <Field label="Smoothing reserve" hint="Optional extra kept in the Bills account. Bills due before the paycheck that covers them are paid from it, and it refills by month end, so each paycheck moves an even share. Bill Optimization works out how much helps.">
+          {(id) => <MoneyInput id={id} value={s.reserve?.amount ?? 0} onChange={(v) => Number.isFinite(v) && update((d) => {
+            const amount = Math.max(0, round2(v));
+            if (amount > 0) d.settings.reserve = { amount, from: d.settings.reserve?.from ?? reserveStartMonth(d, today) };
+            else delete d.settings.reserve;
+          })} />}
+        </Field>
+        {s.reserve && <p className="sub">Kept from {fmtMonthLong(s.reserve.from)} on. Set it to $0 to stop; it comes back to you on the next 1st.</p>}
       </section>
       <section className="card">
         <Field label="Minimum spending money" hint="You'll get a heads-up on Home when a pay period leaves less than this. It doesn't change any transfer.">

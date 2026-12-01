@@ -8,7 +8,7 @@ import {
   type IsoDate, type MonthKey,
 } from './dates';
 import { clampInt, round2 } from './money';
-import type { Debt, DebtPayment, DebtStrategy, Fixes, RecurringItem } from './types';
+import type { Debt, DebtPayment, DebtStrategy, DueChange, Fixes, RecurringItem } from './types';
 
 export function dailyInterestDays(fromIso: string, toIso: string): number | null {
   const from = normalizeISODateLoose(fromIso);
@@ -44,6 +44,52 @@ export function prevDueIso(dueIso: IsoDate, dueDay: number): IsoDate {
   return isoDate(msUTC(y, m, Math.min(clampInt(dueDay || 1, 1, 31), daysInMonth(y, m))));
 }
 
+type DueSchedule = Pick<Debt, 'dueDay' | 'dueChange'>;
+
+/** A loan's saved due-date change the plan can use (null when it's missing or broken). */
+export function validDueChange(c: unknown): DueChange | null {
+  if (!c || typeof c !== 'object') return null;
+  const x = c as Partial<DueChange>;
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!(Number(x.wasDay) >= 1 && Number(x.wasDay) <= 31) || !iso.test(String(x.from)) || !iso.test(String(x.to))) return null;
+  return x as DueChange;
+}
+
+/**
+ * The first due date strictly after `fromIso`. With a confirmed due-date change, due dates before the switch are on
+ * the old day and from the new first due date on, on the loan's day.
+ */
+export function nextDueFor(d: DueSchedule, fromIso: string, today: IsoDate): IsoDate {
+  const c = validDueChange(d.dueChange);
+  if (!c) return nextDueIsoAfter(fromIso, d.dueDay || 1, today);
+  const from = normalizeISODateLoose(fromIso) || today;
+  const old = nextDueIsoAfter(from, c.wasDay, today);
+  if (old < c.from) return old;
+  const beforeNew = isoDate(parseISOToMs(c.to) - DAY_MS);
+  return nextDueIsoAfter(from > beforeNew ? from : beforeNew, d.dueDay || 1, today);
+}
+
+/** The due date one cycle before `dueIso`, following a confirmed due-date change. */
+export function prevDueFor(d: DueSchedule, dueIso: IsoDate): IsoDate {
+  const c = validDueChange(d.dueChange);
+  if (!c) return prevDueIso(dueIso, d.dueDay);
+  if (dueIso < c.from) return prevDueIso(dueIso, c.wasDay);
+  if (dueIso <= c.to) return prevDueIso(c.from, c.wasDay);
+  return prevDueIso(dueIso, d.dueDay);
+}
+
+/** The loan's due dates in a month: one, or none or two in the month a due-date change switches over. */
+export function dueDatesInMonth(d: DueSchedule, mk: MonthKey): IsoDate[] {
+  const c = validDueChange(d.dueChange);
+  if (!c) return [dueIsoInMonth(mk, d.dueDay)];
+  const out: IsoDate[] = [];
+  const old = dueIsoInMonth(mk, c.wasDay);
+  if (old < c.from) out.push(old);
+  const cur = dueIsoInMonth(mk, d.dueDay);
+  if (cur >= c.to) out.push(cur);
+  return out.sort();
+}
+
 export function paymentSortAsc(a: DebtPayment, b: DebtPayment): number {
   const ad = String(a?.date || ''), bd = String(b?.date || '');
   if (ad !== bd) return ad.localeCompare(bd);
@@ -72,7 +118,7 @@ export function payoffCalc(d: Debt, today: IsoDate): PayoffCalc {
     let bal = balance0, interest = 0, months = 0;
     let fromIso = normalizeISODateLoose(lastPaymentDate(d) || startIso) || today;
     for (let i = 0; i < 600 && bal > 0.009; i++) {
-      const dueIso = nextDueIsoAfter(fromIso, d?.dueDay || 1, today);
+      const dueIso = nextDueFor(d, fromIso, today);
       const days = dailyInterestDays(fromIso, dueIso);
       const int = round2(bal * (apr / 100) / 365 * (Number.isFinite(days) ? (days as number) : 30));
       if (payment <= int && bal > payment) return { months: Infinity, interest: round2(interest + int), payment, stuck: true, daily: true };
@@ -122,8 +168,8 @@ export function nextUnpaidDue(d: Debt, today: IsoDate): IsoDate {
     const c = p.auto ? p.date : p.replacesDue ? p.replacesDue : p.extra ? '' : p.date;
     if (c > done) done = c;
   }
-  if (done && done >= today) return nextDueIsoAfter(done, d.dueDay || 1, today);
-  return nextDueIsoAfter(isoDate(parseISOToMs(today) - DAY_MS), d.dueDay || 1, today);
+  if (done && done >= today) return nextDueFor(d, done, today);
+  return nextDueFor(d, isoDate(parseISOToMs(today) - DAY_MS), today);
 }
 
 /**
@@ -154,7 +200,7 @@ export function payoffSchedule(d: Debt, today: IsoDate): PayoffSchedule {
     bal = round2(Math.max(0, bal - principal));
     out.payments.push({ dueIso, amount: pay, interest: interestPart, principal, balanceAfter: bal });
     interestFrom = dueIso;
-    dueIso = nextDueIsoAfter(dueIso, d.dueDay || 1, today);
+    dueIso = nextDueFor(d, dueIso, today);
   }
   if (bal > 0.009) return { ...out, months: Infinity, interest, stuck: true, payments: [] };
   out.months = out.payments.length;
@@ -309,6 +355,10 @@ export function debtBillsForMonth(monthKey: MonthKey, debts: Debt[], today: IsoD
     const nm = String(d.name || 'Loan').trim() || 'Loan';
     const id = `debt-${d.id || nm}`;
     const dueRule = { type: 'monthly_dom' as const, dom: clampInt(Number(d.dueDay || 1), 1, 31) };
+    if (fixes.loanPayoffStop && validDueChange(d.dueChange)) {
+      for (const b of changedDueBills(d, monthKey, today, scheduleCache)) out.push({ id, name: nm, ...b, _debtId: d.id });
+      continue;
+    }
     if (fixes.loanPayoffStop && monthKey <= today.slice(0, 7)) {
       const due = dueIsoInMonth(monthKey, d.dueDay);
       const cover = (d.payments || []).find((p) => (p.auto ? p.date === due : p.replacesDue === due));
@@ -335,6 +385,39 @@ export function debtBillsForMonth(monthKey: MonthKey, debts: Debt[], today: IsoD
   return out;
 }
 
+/**
+ * A loan whose due date changed: each of its due dates in the month (none or two in the month it switches). Same
+ * rules as debtBillsForMonth: this month and earlier show the payment made for that due date; later ones follow the
+ * payoff schedule, which stops after the final payment.
+ */
+function changedDueBills(d: Debt, monthKey: MonthKey, today: IsoDate, scheduleCache?: Map<string, PayoffSchedule>): Array<Pick<RecurringItem, 'amount' | 'rule'>> {
+  const out: Array<Pick<RecurringItem, 'amount' | 'rule'>> = [];
+  const full = scheduledAmount(d);
+  let sched: PayoffSchedule | undefined;
+  for (const due of dueDatesInMonth(d, monthKey)) {
+    if (monthKey <= today.slice(0, 7)) {
+      const cover = (d.payments || []).find((p) => (p.auto ? p.date === due : p.replacesDue === due));
+      if (cover) {
+        out.push({ amount: round2(cover.amount), rule: { type: 'one_time', anchor: cover.date.slice(0, 7) === monthKey ? cover.date : due } });
+        continue;
+      }
+    }
+    if (full <= 0 || Number(d.balance || 0) <= 0) continue;
+    if (!sched) {
+      sched = scheduleCache?.get(d.id) ?? payoffSchedule(d, today);
+      scheduleCache?.set(d.id, sched);
+    }
+    let amount = full;
+    if (Number.isFinite(sched.months) && sched.payments.length) {
+      const hit = sched.payments.find((p) => p.dueIso === due);
+      if (hit) amount = hit.amount;
+      else if (due > sched.payments[sched.payments.length - 1].dueIso) continue; // paid off by then
+    }
+    out.push({ amount, rule: { type: 'one_time', anchor: due } });
+  }
+  return out;
+}
+
 /** Month of the final payment, e.g. "2028-10"; '' when paid off, null when the payment never covers interest. */
 export function payoffMonth(d: Debt, today: IsoDate): MonthKey | '' | null {
   if (Number(d.balance || 0) <= 0) return '';
@@ -353,7 +436,7 @@ function applyScheduled(d: Debt, fromIso: IsoDate, throughIso: IsoDate, today: I
   const payments = [...d.payments];
   const applied: DebtPayment[] = [];
   let bal = round2(Number(d.balance || 0));
-  let due = nextDueIsoAfter(fromIso, d.dueDay, today);
+  let due = nextDueFor(d, fromIso, today);
   for (let guard = 0; guard < 120 && due <= throughIso && bal > 0.009; guard++) {
     const covered = payments.some((p) => (p.auto ? p.date === due : p.replacesDue === due));
     if (!covered) {
@@ -370,7 +453,7 @@ function applyScheduled(d: Debt, fromIso: IsoDate, throughIso: IsoDate, today: I
         bal = split.balanceAfter;
       }
     }
-    due = nextDueIsoAfter(due, d.dueDay, today);
+    due = nextDueFor(d, due, today);
   }
   return { payments, applied, balance: round2(bal) };
 }
@@ -393,11 +476,11 @@ export function catchUpAutoPay(d: Debt, today: IsoDate, nowIso: string = new Dat
  * Whether a payment stands for the scheduled payment due on `due`: an automatic one on that date, one logged
  * in its place, or (for payments logged before this app, which carry no flag) any payment in that cycle.
  */
-export function paysDue(p: DebtPayment, due: IsoDate, dueDay: number): boolean {
+export function paysDue(p: DebtPayment, due: IsoDate, dueDay: number, prevDue?: IsoDate): boolean {
   if (p.auto) return p.date === due;
   if (p.replacesDue) return p.replacesDue === due;
   if (p.extra) return false;
-  return p.date > prevDueIso(due, dueDay) && p.date <= due;
+  return p.date > (prevDue ?? prevDueIso(due, dueDay)) && p.date <= due;
 }
 
 /**
@@ -411,10 +494,11 @@ export function missedDueDates(d: Debt, today: IsoDate): IsoDate[] {
   const from = [last, coveredThrough(d), d.balanceAsOf || ''].reduce((a, b) => (b > a ? b : a), '');
   const until = [d.autoPaidThrough || today, today].reduce((a, b) => (b < a ? b : a));
   const out: IsoDate[] = [];
-  let due = nextDueIsoAfter(from, d.dueDay, today);
+  let due = nextDueFor(d, from, today);
   for (let guard = 0; guard < 36 && due <= until; guard++) {
-    if (!(d.payments || []).some((p) => paysDue(p, due, d.dueDay))) out.push(due);
-    due = nextDueIsoAfter(due, d.dueDay, today);
+    const prev = prevDueFor(d, due);
+    if (!(d.payments || []).some((p) => paysDue(p, due, d.dueDay, prev))) out.push(due);
+    due = nextDueFor(d, due, today);
   }
   return out;
 }

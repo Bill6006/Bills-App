@@ -309,6 +309,8 @@ function LoanEditor({ debt, focusBalance, onClose }: { debt?: Debt; focusBalance
       const turnedOn = autoPay && !debt.autoPay;
       setDebt(debt.id, (x) => {
         let next: Debt = { ...x, ...fields, autoPaidThrough: turnedOn ? dayBefore(today) : x.autoPaidThrough };
+        // A new due day replaces a due-date switch that hasn't happened yet.
+        if (next.dueChange && next.dueDay !== x.dueDay && next.dueChange.to >= today) delete next.dueChange;
         // Saving from "Enter balance" confirms it even when it already matched.
         if (Math.abs(round2(balance) - x.balance) > 0.004) next = setBalance(next, balance, today);
         else if (focusBalance) next = { ...next, balanceAsOf: today };
