@@ -10,6 +10,10 @@
  * So better dates never create money. They hand the same money back at payday instead of on the 1st. The only real
  * savings or costs are loan interest (a payment made later or earlier while switching) and any fee, reported apart.
  *
+ * Your funding model stays as it is: every payday in a month moves the same amount to Bills (months can differ). Only
+ * due dates (or the optional reserve) change what that amount is, never its equality; the search and the plan share
+ * the same per-month transfer math, and every suggestion is checked for it (Metrics.equalMoves).
+ *
  * Ranking, most important first:
  *   1. Nothing extra has to be added to the Bills account, now or during a switch.
  *   2. The lowest Unassigned of any pay period is as high as possible.
@@ -290,6 +294,8 @@ export interface Metrics {
   /** Average daily Bills balance the plan keeps, today to the end of the stretch. */
   avgBills: number;
   lowestBills: number;
+  /** Every payday in each month moves the same amount to Bills (the equal-transfer model). */
+  equalMoves: boolean;
 }
 
 const monthEndWorking = (p: MonthPlan) => (p.rows.length ? p.rows[p.rows.length - 1].billsBalanceWorking : p.seedWanted);
@@ -301,10 +307,12 @@ export function measure(data: AppData, today: IsoDate, months: number): Metrics 
   const todayMs = parseISOToMs(today);
   const m0 = today.slice(0, 7);
   const periods: PeriodResult[] = [];
-  let billsSum = 0, billsDays = 0, lowestBills = Infinity;
+  let billsSum = 0, billsDays = 0, lowestBills = Infinity, equalMoves = true;
   for (let i = 0; i < months; i++) {
     const mk = addMonthsKey(m0, i);
     const plan = e.plan(mk);
+    const moves = plan.rows.filter((r) => r.isPayday).map((r) => r.transferIn);
+    if (moves.some((m) => Math.abs(m - moves[0]) > 0.004)) equalMoves = false;
     const sorted = plan.paydays.slice().sort((a, b) => a - b);
     sorted.forEach((ms, j) => {
       if (ms < todayMs) return;
@@ -334,11 +342,11 @@ export function measure(data: AppData, today: IsoDate, months: number): Metrics 
   }
   return summarize(months, periods, {
     released: round2(released), releases, added: round2(added), startNow: adjust(m0),
-    avgBills: billsDays ? round2(billsSum / billsDays) : 0, lowestBills: Number.isFinite(lowestBills) ? round2(lowestBills) : 0,
+    avgBills: billsDays ? round2(billsSum / billsDays) : 0, lowestBills: Number.isFinite(lowestBills) ? round2(lowestBills) : 0, equalMoves,
   });
 }
 
-function summarize(months: number, periods: PeriodResult[], rest: Pick<Metrics, 'released' | 'releases' | 'added' | 'startNow' | 'avgBills' | 'lowestBills'>): Metrics {
+function summarize(months: number, periods: PeriodResult[], rest: Pick<Metrics, 'released' | 'releases' | 'added' | 'startNow' | 'avgBills' | 'lowestBills' | 'equalMoves'>): Metrics {
   const n = periods.length || 1;
   const sum = (f: (p: PeriodResult) => number) => periods.reduce((t, p) => t + f(p), 0);
   const min = (f: (p: PeriodResult) => number) => (periods.length ? Math.min(...periods.map(f)) : 0);

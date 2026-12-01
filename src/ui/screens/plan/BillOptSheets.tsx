@@ -107,6 +107,7 @@ function ConfirmChangeSheet({ change, onClose }: { change: DueDateChange; onClos
             <Check ok={live.check.sameCount}>{live.check.sameCount ? 'Paid once in every pay cycle: nothing doubled or skipped.' : `Pay cycles that change: ${live.check.off.map((o) => `${fmtShort(parseISOToMs(o.cycle))} (${o.before} → ${o.after})`).join(', ')}. Check the dates.`}</Check>
             <Check ok={live.m.added <= live.now.added + 0.004}>{live.m.added <= live.now.added + 0.004 ? 'No money to add to Bills.' : `${fmtMoney(round2(live.m.added - live.now.added))} more would have to be added to Bills.`}</Check>
             <Check ok={live.m.unassignedMin >= live.now.unassignedMin - 0.004}>Lowest Unassigned {fmtMoney(live.now.unassignedMin)} → {fmtMoney(live.m.unassignedMin)}</Check>
+            <Check ok={live.m.equalMoves}>{live.m.equalMoves ? 'Both paychecks in a month still move the same amount to Bills.' : 'Paychecks in the same month would move different amounts.'}</Check>
           </div>
           <ImpactPreview impact={live.impact} title="Unassigned each paycheck" />
         </>
@@ -154,6 +155,7 @@ function ConfirmReserveSheet({ amount, onClose }: { amount: number; onClose: () 
           <div className="checks">
             <Check ok={live.m.unassignedMin >= live.now.unassignedMin - 0.004}>Lowest Unassigned {fmtMoney(live.now.unassignedMin)} → {fmtMoney(live.m.unassignedMin)}</Check>
             <Check ok={live.m.released <= live.now.released + 0.004}>Comes back on the 1st: {fmtMoney(live.now.released)} → {fmtMoney(live.m.released)}</Check>
+            <Check ok={live.m.equalMoves}>{live.m.equalMoves ? 'Both paychecks in a month still move the same amount to Bills.' : 'Paychecks in the same month would move different amounts.'}</Check>
           </div>
           <Note tone="info">
             {live.m.startNow > 0.004

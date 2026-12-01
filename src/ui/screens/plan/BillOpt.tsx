@@ -352,6 +352,7 @@ function RecommendationSheet({ r, v, onClose }: { r: OptView['recs'][number]; v:
         <div className="checks">
           <Check ok={after.added <= now.added + 0.004}>{after.added <= now.added + 0.004 ? 'No money to add to Bills, now or during the switch.' : `${fmtMoney(after.added)} would have to be added to Bills.`}</Check>
           <Check ok={after.lowestBills >= cushion - 0.009}>{after.lowestBills >= cushion - 0.009 ? `Bills never dips under your ${fmtMoney(cushion)} cushion.` : `Bills dips to ${fmtMoney(after.lowestBills)}, under your cushion.`}</Check>
+          <Check ok={after.equalMoves}>{after.equalMoves ? 'Both paychecks in a month still move the same amount to Bills; only that amount changes, and months can still differ.' : 'Paychecks in the same month would move different amounts.'}</Check>
           <Check ok>Savings moves, budgets and your cushion stay the same.</Check>
         </div>
         <Note tone="info">

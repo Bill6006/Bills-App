@@ -294,6 +294,40 @@ describe('Bill Optimization', () => {
     }
   });
 
+  it('keeps the equal-transfer model: both paychecks in a month move the same amount, and months can still differ', () => {
+    const d = data();
+    // Every payday's Bills move in every month, as the plan's own rows record it.
+    const movesByMonth = (x: AppData) => {
+      const e = engine(x);
+      return Array.from({ length: 24 }, (_, i) => e.plan(addMonthsKey('2026-12', i)).rows.filter((r) => r.isPayday).map((r) => r.transferIn));
+    };
+    const equalWithin = (x: AppData) => movesByMonth(x).every((m) => m.length > 0 && m.every((v) => v === m[0]));
+    expect(equalWithin(d)).toBe(true);
+    expect(measure(d, TODAY, 24).equalMoves).toBe(true);
+    const locked = data();
+    locked.debts[0].dueFlex = { fixed: true };
+    for (const x of [d, locked]) {
+      for (const months of [12, 24]) {
+        for (const r of optimize(x, TODAY, months).recommendations) {
+          const after = recommendationData(x, r);
+          expect(equalWithin(after)).toBe(true);
+          expect(measure(after, TODAY, months).equalMoves).toBe(true);
+        }
+      }
+    }
+    // Any arrangement the search can reach keeps it too.
+    const s = buildSearch(d, TODAY, 12);
+    let seed = 11;
+    const rnd = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+    for (let t = 0; t < 10; t++) {
+      const changes = s.items.flatMap((it) => { const k = Math.floor(rnd() * it.options.length); return k ? [it.options[k].change!] : []; });
+      expect(equalWithin(withPlan(d, changes))).toBe(true);
+    }
+    // Dates aren't used to flatten months: a month with five Mondays of childcare still moves more than one with four.
+    const best = recommendationData(d, optimize(d, TODAY, 12).recommendations.find((r) => r.kind === 'best')!);
+    expect(new Set(movesByMonth(best).map((m) => m[0])).size).toBeGreaterThan(1);
+  });
+
   it('checks each switch: one payment per pay cycle, and the one longer gap', () => {
     const d = data();
     const best = optimize(d, TODAY, 12).recommendations.find((r) => r.kind === 'best')!;
