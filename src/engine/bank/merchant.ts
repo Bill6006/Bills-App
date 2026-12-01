@@ -216,11 +216,35 @@ function tidy(raw: string): string {
 
 const title = (s: string) => s.replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
+/** Words a bank uses for paying something off ("PMTS", plural, is Amazon Marketplace's purchases, so it isn't one). */
+const PAY_WORD = /\b(payment|paymt|paymnt|pymt|pmt|epay|autopay|auto ?pay|crcardpmt)\b/;
+/** Card issuers: paying one is paying off a card. Loans from the same banks aren't. */
+const CARD_ISSUER = /\b(capital ?one|cap ?one|discover|amex|american express|citi ?cards?|citibank|citi|barclay ?card|barclays|credit ?one|merrick|mission ?lane|milestone|apple ?card|gs ?bank|goldman sachs|cardmember serv|card ?member serv\w*|first premier|premier bankcard|indigo|petal|syf|syncb|synchrony|comenity|fingerhut|care ?credit|paypal credit)\b/;
+/** A bank that also lends: only a card when the text says so. */
+const BANK_CARD = /\b(chase|bk of amer|bank of america|boa|wells fargo|wf|us ?bank|usaa|navy federal|nfcu|td|pnc|truist|regions|fifth third)\b.*\b(card|crd|credit|visa|mc|mastercard)\b|\b(card|crd|credit|visa|mastercard)\b.*\b(chase|bk of amer|bank of america|wells fargo|us ?bank|usaa|navy federal|pnc|truist)\b/;
+const LOAN_WORD = /\b(loan|mortgage|mtg|auto (fin|finance|pmt|pymt)|carpay|lease|heloc|student)\b/;
+/** Stores with their own credit card: their name with a payment word is paying off that card, not shopping there. */
+const STORE_CARD = /\b(target|amazon|amzn|wal ?mart|kohls|lowes|home depot|best buy|old navy|tjx|tj ?maxx|marshalls|macys|jcpenney|jcp|belk|nordstrom|costco|sams club|wayfair|ikea|ulta|sephora|dillards)\b/;
+
+/**
+ * Paying off a credit card (yours, or a store card), as opposed to paying a bill or shopping. Plain "autopay",
+ * "online payment" or "bill payment" isn't enough on its own: insurance, phone and utility bills say that too, and
+ * they're matched to your bills instead.
+ */
+function isCardPayment(t: string): boolean {
+  if (/\b(payment thank you|thank you payment|credit card payment|card payment|credit builder payment|crcardpmt|creditcard|payment received)\b/.test(t)) return true;
+  if (!(PAY_WORD.test(t) || /\b(epayment|e payment)\b/.test(t)) || LOAN_WORD.test(t)) return false;
+  if (CARD_ISSUER.test(t) || BANK_CARD.test(t)) return true;
+  if (/\b(card|crd|cc) (srvc|svc|serv|services?|pmt|pymt|payment|paymt|paymnt|epay)\b|\b(rewards|store) card\b|\brewards (pmt|pymt|payment)\b/.test(t)) return true;
+  return STORE_CARD.test(t);
+}
+
 function kindOf(t: string, knownKind?: MerchantKind): MerchantKind | undefined {
   if (/\b(payroll|direct dep(osit)?|dir dep|salary|paycheck|ppd payroll)\b/.test(t)) return 'payroll';
   if (/\b(venmo|zelle|cash ?app|sq ?cash|apple cash|paypal transfer|pay anyone|pay friends)\b/.test(t)) return 'p2p';
-  if (/\b(transfer|xfer|trnsfr|tfr)\b|\b(to|from) (savings|checking|share|sav|chk|secured)\b|\b(round ?up|my ?pay|move money)\b/.test(t)) return 'transfer';
-  if (/\b(payment thank you|thank you payment|autopay|auto pay|credit card payment|card payment|credit builder payment|epayment|e payment|mobile payment|online payment|bill payment|crcardpmt|payment received)\b/.test(t)) return 'cardPayment';
+  if (/\b(transfer|xfer|trnsfr|tfr)\b|\b(to|from) (savings|checking|share|sav|chk|secured|credit builder)\b|\b(round ?up|my ?pay|move money)\b/.test(t)) return 'transfer';
+  if (/\b(automatic savings|auto ?save|save when i get paid|savings (deposit|withdrawal)|chime savings)\b/.test(t)) return 'transfer';
+  if (isCardPayment(t)) return 'cardPayment';
   if (/\b(atm|cash withdrawal|withdrawal at|cash wd)\b/.test(t)) return 'atm';
   if (/\binterest (paid|earned|payment)\b|\bdividend\b/.test(t)) return 'interest';
   if (/\b(overdraft|nsf|service charge|monthly fee|maintenance fee|atm fee|late fee|foreign transaction fee)\b/.test(t)) return 'fee';

@@ -6,7 +6,7 @@ import { sideText } from '../../engine/bank/amountRules';
 import { parseStatement, readCsvRows, type ParsedStatement } from '../../engine/bank/statement';
 import { isPdfBytes } from '../../engine/bank/pdfItems';
 import { describeMerchant } from '../../engine/bank/merchant';
-import type { CsvProfile } from '../../engine/types';
+import type { AppData, CsvProfile } from '../../engine/types';
 import { openSheet } from '../../state/sheets';
 import { update, useActive, useStore } from '../../state/store';
 import { budgetOptions, displayName } from '../../state/spendingModels';
@@ -15,7 +15,7 @@ import { Amount, Chip, Note } from '../components/bits';
 import { Segmented, Select } from '../components/controls';
 import { IconChevronDown, IconFile, IconPaste } from '../icons';
 import { openReview } from './ReviewSheet';
-import { skipReason } from './bankText';
+import { groupSkipped, skipReason, skipSummary } from './bankText';
 import { quickActions } from './quickActions';
 
 export function openBankImport() {
@@ -169,6 +169,33 @@ function ColumnCheck({ parsed, onOk, onBack, onClose }: { parsed: ParsedStatemen
 
 // ---------- preview ----------
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Why a purchase needs a look, in a few words. */
+function attentionReason(data: AppData, i: PlanItem): string {
+  const t = i.txn;
+  const pre = i.refund ? 'Refund · ' : '';
+  if (t.billGuess) return `${pre}Looks like your ${t.billGuess.name} bill, at a different amount`;
+  if (t.maybeSameAs) return `${pre}Maybe one you already logged`;
+  if (i.amountRule) return `${pre}Your rule says ${displayName(data, i.amountRule.extraId)}; check it`;
+  if (t.kind === 'fee') return `${pre}A bank fee`;
+  if (t.kind === 'p2p') return `${pre}A payment to a person`;
+  const s = t.suggest?.[0];
+  if (s) return `${pre}Probably ${displayName(data, s.extraId)}`;
+  return t.kind === 'atm' ? `${pre}Cash: where does it go?` : `${pre}First time at this store`;
+}
+
+/** "Amazon ×6, Kroger ×2, Walmart". */
+function storesLine(items: PlanItem[], max = 4): string {
+  const by = new Map<string, number>();
+  for (const i of items) by.set(i.txn.merchant, (by.get(i.txn.merchant) || 0) + 1);
+  const list = [...by].sort((a, b) => b[1] - a[1]);
+  const parts = list.slice(0, max).map(([name, n]) => (n > 1 ? `${name} ×${n}` : name));
+  return list.length > max ? `${parts.join(', ')} +${list.length - max} more` : parts.join(', ');
+}
+
+const FIRST_LOOKS = 5;
+
 function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan: ImportPlan; parsed: ParsedStatement; onImport: () => void; onBack: () => void; onClose: () => void; onOverride: (txnId: string, choice: string) => void }) {
   const data = useActive();
   // Purchases an amount rule covers: each can be changed here, just for this import.
@@ -186,7 +213,14 @@ function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan
     g.items.push(i);
     byBudget.set(i.extraId!, g);
   }
+  // Spending in this file: every purchase filed, matched to your logs or waiting for a look, less refunds.
+  const spendItems = [...log, ...match, ...review];
+  const buys = spendItems.filter((i) => !i.refund), refunds = spendItems.filter((i) => i.refund);
+  const sum = (xs: PlanItem[]) => round2(xs.reduce((t, i) => t + Math.abs(i.txn.amount), 0));
+  const logTotal = round2(sum(log.filter((i) => !i.refund)) - sum(log.filter((i) => i.refund)));
+  const howOf = (i: PlanItem) => i.txn.how;
   const nothing = !plan.items.length;
+  const [allLooks, setAllLooks] = useState(false);
   return (
     <Sheet title="Ready to import" eyebrow={plan.from && plan.to ? fmtRange(parseISOToMs(plan.from), parseISOToMs(plan.to)) : 'Bank import'} onClose={onClose}
       footer={<><button type="button" className="btn ghost" onClick={onBack}>Back</button><button type="button" className="btn" disabled={nothing} onClick={onImport}>{nothing ? 'Nothing new' : `Import ${plan.items.length}`}</button></>}>
@@ -197,25 +231,39 @@ function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan
             ? <Note tone="warn">Read {parsed.txns.length} transactions, but {pdf.checked - pdf.matched} of the statement's totals don't match what was read, so a line may have been missed or misread. Look over the list before importing.</Note>
             : <Note tone="info">Read {parsed.txns.length} transactions from this PDF. It has no totals to check them against, so look over the list before importing.</Note>
       )}
-      <div className="card">
-        <dl className="kv">
-          <dt>Filed into budgets</dt><dd>{log.length}</dd>
-          <dt>Already logged by you</dt><dd>{match.length}</dd>
-          <dt>Need a quick look</dt><dd>{review.length}</dd>
-          <dt>Not spending</dt><dd>{skip.length}</dd>
-          {plan.alreadyImported > 0 && <><dt>Already imported before</dt><dd>{plan.alreadyImported}</dd></>}
-          {plan.pending > 0 && <><dt>Pending, left out</dt><dd>{plan.pending}</dd></>}
-        </dl>
-      </div>
-      {nothing && <Note tone="ok">Everything in this file is already in the app.</Note>}
-      {plan.pending > 0 && <p className="sub">Pending transactions can still change (gas pump holds, tips), so they're left out. They'll come in with your next download once they post.</p>}
+      {nothing ? <Note tone="ok">Everything in this file is already in the app.</Note> : (
+        <section className="card bi-summary">
+          <div className="bi-stats">
+            <div className="bi-stat">
+              <span className="bi-stat-label">Spending</span>
+              <span className="bi-stat-value">{fmtMoney(round2(sum(buys) - sum(refunds)))}</span>
+              <span className="bi-stat-sub">{plural(buys.length, 'purchase')}{refunds.length ? ` · ${fmtMoney(sum(refunds))} back in ${plural(refunds.length, 'refund')}` : ''}</span>
+            </div>
+            <div className={`bi-stat${review.length ? ' attention' : ''}`}>
+              <span className="bi-stat-label">Need a look</span>
+              <span className="bi-stat-value">{review.length}</span>
+              <span className="bi-stat-sub">{review.length ? "You'll pick right after importing" : 'Nothing to check'}</span>
+            </div>
+          </div>
+          {skip.length > 0 && <p className="bi-note">{plural(skip.length, 'transaction')} not counted as spending: {skipSummary(skip, howOf)}.</p>}
+        </section>
+      )}
+      {review.length > 0 && (
+        <section className="card flush bi-group">
+          <div className="bi-head"><span className="bi-title">Needs a look</span><span className="bi-count">{review.length}</span></div>
+          <div className="list">{(allLooks ? review : review.slice(0, FIRST_LOOKS)).map((i) => <TxnLine key={i.txn.id} item={i} sub={attentionReason(data, i)} />)}</div>
+          {review.length > FIRST_LOOKS && (
+            <button type="button" className="link-btn pad" onClick={() => setAllLooks((v) => !v)}>{allLooks ? 'Show fewer' : `Show ${review.length - FIRST_LOOKS} more`}</button>
+          )}
+        </section>
+      )}
       {byBudget.size > 0 && (
-        <details className="disclosure card flush" open={byBudget.size <= 3}>
-          <summary className="pad"><span className="lbl">Filed into budgets</span><IconChevronDown /></summary>
+        <details className="disclosure card flush bi-group" open>
+          <summary className="bi-head"><span className="bi-sum"><span className="bi-title">Filed into budgets</span><span className="bi-sub">{plural(log.length, 'transaction')} · {fmtMoney(logTotal)}</span></span><IconChevronDown /></summary>
           <div className="list">
             {[...byBudget.entries()].map(([id, g]) => (
               <div key={id} className="row no-lead">
-                <span className="main-col"><span className="title">{displayName(data, id)}</span><span className="sub">{g.items.slice(0, 4).map((i) => i.txn.merchant).join(', ')}{g.items.length > 4 ? ` +${g.items.length - 4}` : ''}</span></span>
+                <span className="main-col"><span className="title">{displayName(data, id)}</span><span className="sub">{storesLine(g.items)}</span></span>
                 <span className="trail"><Amount value={g.total} /><span className="sub">{countText(g.items)}</span></span>
               </div>
             ))}
@@ -223,8 +271,8 @@ function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan
         </details>
       )}
       {ruled.length > 0 && (
-        <details className="disclosure card flush" open>
-          <summary className="pad"><span className="lbl">Filed by your amount rules ({ruled.length})</span><IconChevronDown /></summary>
+        <details className="disclosure card flush bi-group" open>
+          <summary className="bi-head"><span className="bi-sum"><span className="bi-title">Filed by your amount rules</span><span className="bi-sub">{plural(ruled.length, 'purchase')} · change one here if needed</span></span><IconChevronDown /></summary>
           <div className="list">
             {ruled.map((i) => {
               const h = i.amountRule!;
@@ -244,18 +292,29 @@ function Preview({ plan, parsed, onImport, onBack, onClose, onOverride }: { plan
         </details>
       )}
       {match.length > 0 && (
-        <details className="disclosure card flush">
-          <summary className="pad"><span className="lbl">Already logged by you</span><IconChevronDown /></summary>
+        <details className="disclosure card flush bi-group">
+          <summary className="bi-head"><span className="bi-sum"><span className="bi-title">Already logged by you</span><span className="bi-sub">{plural(match.length, 'purchase')} · linked to your logs, not added again</span></span><IconChevronDown /></summary>
           <div className="list">{match.map((i) => <TxnLine key={i.txn.id} item={i} right={<Chip tone="good">Matched</Chip>} />)}</div>
         </details>
       )}
       {skip.length > 0 && (
-        <details className="disclosure card flush">
-          <summary className="pad"><span className="lbl">Not spending</span><IconChevronDown /></summary>
-          <div className="list">{skip.map((i) => <TxnLine key={i.txn.id} item={i} right={<Chip>{skipReason(i.txn.how)}</Chip>} />)}</div>
+        <details className="disclosure card flush bi-group">
+          <summary className="bi-head"><span className="bi-sum"><span className="bi-title">Not spending <span className="bi-count">{skip.length}</span></span><span className="bi-sub">{skipSummary(skip, howOf)}</span></span><IconChevronDown /></summary>
+          {groupSkipped(skip, howOf).map(({ group, items }) => (
+            <div key={group.key} className="bi-skip-group">
+              <div className="bi-group-head"><span>{group.title}</span><span>{items.length}</span></div>
+              <div className="list">{items.map((i) => <TxnLine key={i.txn.id} item={i} neutral sub={group.key === 'bill' ? skipReason(i.txn.how) : undefined} />)}</div>
+            </div>
+          ))}
+          <p className="sub pad">None of these change your spending, income or bills. If one is spending, mark it in To review after importing.</p>
         </details>
       )}
-      {review.length > 0 && <p className="sub">You'll pick budgets for the {review.length} that need a look right after importing. You can change any of them later.</p>}
+      {(plan.alreadyImported > 0 || plan.pending > 0) && (
+        <p className="sub bi-foot">
+          {plan.alreadyImported > 0 ? `${plural(plan.alreadyImported, 'transaction')} already imported before, left out. ` : ''}
+          {plan.pending > 0 ? `${plural(plan.pending, 'pending charge')} left out until ${plan.pending === 1 ? 'it posts' : 'they post'} (holds and tips can still change).` : ''}
+        </p>
+      )}
     </Sheet>
   );
 }
@@ -265,11 +324,13 @@ function countText(items: PlanItem[]): string {
   return [buys ? `${buys} purchase${buys === 1 ? '' : 's'}` : '', refunds ? `${refunds} refund${refunds === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
 }
 
-function TxnLine({ item, right }: { item: PlanItem; right: React.ReactNode }) {
+/** One transaction: store, date, why, and the amount (money in isn't tinted when it isn't a refund, like a transfer). */
+function TxnLine({ item, right, sub, neutral }: { item: PlanItem; right?: React.ReactNode; sub?: string; neutral?: boolean }) {
+  const money = item.txn.amount > 0;
   return (
     <div className="row no-lead">
-      <span className="main-col"><span className="title">{item.txn.merchant}</span><span className="sub">{fmtShort(parseISOToMs(item.txn.date))} · {fmtMoney(Math.abs(item.txn.amount))}{item.txn.amount > 0 ? ' in' : ''}</span></span>
-      <span className="trail">{right}</span>
+      <span className="main-col"><span className="title">{item.txn.merchant}</span><span className="sub">{fmtShort(parseISOToMs(item.txn.date))}{sub ? ` · ${sub}` : ''}</span></span>
+      <span className="trail">{right ?? <Amount value={money ? Math.abs(item.txn.amount) : -Math.abs(item.txn.amount)} signed tone={money && !neutral ? 'pos' : undefined} />}</span>
     </div>
   );
 }

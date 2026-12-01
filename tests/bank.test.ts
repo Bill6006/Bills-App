@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { makeDefaultData } from '../src/data/defaults';
-import { applyImport, billChoices, fileTxn, linkTxn, markAsBill, namedBill, overridePlanItem, planImport, reviewAgain, reviewTxns, setRule, skipTxn, txnIds } from '../src/engine/bank/importer';
+import { applyImport, billChoices, fileTxn, internalPairs, linkTxn, markAsBill, namedBill, overridePlanItem, planImport, reviewAgain, reviewTxns, setRule, skipTxn, txnIds } from '../src/engine/bank/importer';
 import { amountRuleFor, removeAmountRule, saveAmountRule, validAmountRules } from '../src/engine/bank/amountRules';
 import { upgradeData } from '../src/data/upgrade';
 import { buildModel, predict } from '../src/engine/bank/learn';
 import { describeMerchant } from '../src/engine/bank/merchant';
-import { parseAmountCell, parseDateCell, parseStatement } from '../src/engine/bank/statement';
+import { parseAmountCell, parseDateCell, parseStatement, type ParsedStatement } from '../src/engine/bank/statement';
 import { MISC_ID, type AmountRule, type AppData, type SpendEntry } from '../src/engine/types';
 
 const TODAY = '2026-11-06';
@@ -343,6 +343,71 @@ describe('importing', () => {
     const { plan } = doImport(d, csv);
     expect(plan.items[0]).toMatchObject({ action: 'log', extraId: 'ff', refund: true });
     expect(d.spendEntries.at(-1)).toMatchObject({ amount: -12.48, entryType: 'refund' });
+  });
+});
+
+describe('money that is not spending', () => {
+  it('recognizes credit card payments, including store cards, but not bill autopays', () => {
+    const cards = [
+      'CAPITAL ONE MOBILE PMT 230145', 'CHASE CREDIT CRD EPAY 1234567', 'DISCOVER E-PAYMENT 2345', 'AMEX EPAYMENT ACH PMT W1234',
+      'SYNCHRONY BANK PAYMENT', 'BK OF AMER VISA ONLINE PMT', 'CARDMEMBER SERV WEB PYMT', 'CREDIT ONE BANK PAYMENT', 'APPLECARD GSBANK PAYMENT 1234',
+      'BARCLAYCARD US CREDITCARD 12345', 'TARGET CARD SRVC PAYMENT 0001', 'AMAZON CORP SYF PAYMNT 1234', 'SYNCB/AMAZON PAYMENT', 'KOHLS PAYMENT',
+      'LOWES CC PAYMENT', 'INTERNET PAYMENT - THANK YOU', 'CAPITAL ONE AUTOPAY PYMT', 'Credit Builder Payment',
+    ];
+    for (const c of cards) expect([c, describeMerchant(c).kind]).toEqual([c, 'cardPayment']);
+    // Shopping at those stores, bills that say "autopay" or "payment", and loans from the same banks are not.
+    const notCards = [
+      'TARGET 00012345 ATLANTA GA', 'AMAZON.COM*AB12 AMZN.COM/BILL WA', 'AMAZON MKTPLACE PMTS AMZN.COM/BILL WA', 'KOHLS #1234 ATLANTA GA',
+      'GEICO AUTOPAY', 'PROGRESSIVE AUTOPAY', 'SPECTRUM AUTOPAY', 'DUKE ENERGY ONLINE PAYMENT', 'VERIZON WIRELESS PAYMENTS', 'AT&T MOBILITY EPAY 800-331-0500',
+      'CHASE AUTO LOAN PMT', 'WELLS FARGO HOME MTG PMT', 'NAVIENT STUDENT LOAN PMT', 'GAP INSURANCE PAYMENT',
+    ];
+    for (const c of notCards) expect([c, describeMerchant(c).kind]).not.toEqual([c, 'cardPayment']);
+  });
+
+  it('recognizes transfers between your accounts however the bank words them', () => {
+    for (const c of ['ONLINE TRANSFER TO SAV XXXX9911', 'ACCT TO ACCT TRANSFER', 'WITHDRAWAL TO SAVINGS', 'DEPOSIT FROM SAVINGS', 'Round Up Transfer', 'Automatic Savings',
+      'Save When I Get Paid', 'Move to Credit Builder', 'TRANSFER TO CREDIT BUILDER', 'Transfer from Chime Savings', 'OVERDRAFT PROTECTION TRANSFER']) {
+      expect([c, describeMerchant(c).kind]).toEqual([c, 'transfer']);
+    }
+  });
+
+  it('never files a store card payment as shopping at that store', () => {
+    const d = sampleData();
+    for (let i = 0; i < 5; i++) d.spendEntries.push({ id: `tg${i}`, extraId: 'groc', extraName: 'groc', amount: 30 + i, entryType: 'spend', date: '2026-10-0' + (i + 1), note: 'Target', createdAt: '', merchant: 'Target', merchantKey: 'target' });
+    const csv = 'Date,Description,Amount\n11/04/2026,TARGET 00012345 ATLANTA GA,-31.00\n11/05/2026,TARGET CARD SRVC PAYMENT 0001,-250.00\n11/05/2026,SYNCB/AMAZON PAYMENT,-80.00\n';
+    const { plan } = doImport(d, csv);
+    expect(plan.items[0]).toMatchObject({ action: 'log', extraId: 'groc' });
+    expect(plan.items[1].txn.how).toBe('card payment');
+    expect(plan.items[2].txn.how).toBe('card payment');
+    expect(d.spendEntries.filter((e) => e.bankTxnId).map((e) => e.amount)).toEqual([31]);
+  });
+
+  it('treats money moving between two of your accounts in one statement as a transfer, not income or spending', () => {
+    const d = sampleData();
+    for (let i = 0; i < 4; i++) d.spendEntries.push({ id: `k${i}`, extraId: 'groc', extraName: 'groc', amount: 20, entryType: 'spend', date: '2026-10-0' + (i + 1), note: 'Kroger', createdAt: '', merchant: 'Kroger', merchantKey: 'kroger' });
+    const txn = (date: string, flow: number, description: string, account: string) => ({ date, flow, description, account });
+    const parsed: ParsedStatement = {
+      format: 'pdf', skippedRows: 0, needsCheck: false,
+      txns: [
+        // Wording the app doesn't know, out of checking and into savings two days later.
+        txn('2026-11-02', -150, 'SPOTLIGHT MOVE OUT', '1111'), txn('2026-11-04', 150, 'SPOTLIGHT MOVE IN', '2222'),
+        // A purchase and a refund of the same amount in different accounts stay a purchase and a refund.
+        txn('2026-11-03', -20, 'KROGER #415', '1111'), txn('2026-11-03', 20, 'KROGER #415 RETURN', '2222'),
+        // A paycheck is still a paycheck, and a same-amount move a week later doesn't pair.
+        txn('2026-11-01', 2000, 'ACME PAYROLL', '1111'), txn('2026-11-09', -150, 'SPOTLIGHT MOVE OUT', '1111'),
+      ],
+    };
+    expect([...internalPairs(parsed.txns)].sort()).toEqual([0, 1]);
+    const plan = planImport(d, parsed, TODAY);
+    const how = plan.items.map((i) => `${i.action}:${i.txn.how}`);
+    expect(how[0]).toBe('skip:transfer');
+    expect(how[1]).toBe('skip:transfer');
+    expect(plan.items[2]).toMatchObject({ action: 'log', refund: false });
+    expect(plan.items[3]).toMatchObject({ action: 'log', refund: true });
+    expect(how[4]).toBe('skip:paycheck');
+    expect(plan.items[5].action).toBe('review');
+    // One account only (a CSV download): nothing pairs.
+    expect(internalPairs(parsed.txns.map((t) => ({ ...t, account: '1111' }))).size).toBe(0);
   });
 });
 

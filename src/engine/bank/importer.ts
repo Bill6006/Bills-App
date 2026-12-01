@@ -86,7 +86,36 @@ export function merchantOf(t: RawTxn): MerchantInfo {
 }
 
 interface BillRef { id: string; key: string; known: boolean; name: string; amount: number; debt: boolean; words: string[]; strict: boolean }
-interface Ctx { data: AppData; model: Model; today: IsoDate; bills: BillRef[]; usedEntries: Set<string> }
+interface Ctx { data: AppData; model: Model; today: IsoDate; bills: BillRef[]; usedEntries: Set<string>; internal: Set<string> }
+
+/**
+ * Money that leaves one of your accounts and arrives in another in the same file (the same amount, within three
+ * days): a move between your own accounts, whatever the bank calls it. Only lines that aren't purchases at a store
+ * can pair, so a purchase and an unrelated refund of the same amount never cancel out. Returns both sides' indexes.
+ */
+export function internalPairs(txns: RawTxn[]): Set<number> {
+  const out = new Set<number>();
+  if (new Set(txns.map((t) => t.account).filter(Boolean)).size < 2) return out;
+  const info = txns.map((t) => merchantOf(t));
+  const moves = (i: number) => info[i].kind === 'transfer' || info[i].kind === 'cardPayment';
+  const can = (i: number) => !!txns[i].account && !txns[i].pending && (moves(i) || (!info[i].known && !info[i].kind));
+  const outs = txns.map((_, i) => i).filter((i) => txns[i].flow < 0 && can(i));
+  // Lines the bank already calls a transfer pair first.
+  outs.sort((a, b) => Number(!moves(a)) - Number(!moves(b)) || txns[a].date.localeCompare(txns[b].date));
+  for (const i of outs) {
+    let best = -1, bestScore = Infinity;
+    for (let j = 0; j < txns.length; j++) {
+      const u = txns[j];
+      if (out.has(j) || u.flow <= 0 || u.account === txns[i].account || !can(j) || Math.abs(u.flow + txns[i].flow) > 0.005) continue;
+      const dd = Math.abs(dayDiff(u.date, txns[i].date));
+      if (dd > 3) continue;
+      const score = dd + (moves(j) ? 0 : 10);
+      if (score < bestScore) { best = j; bestScore = score; }
+    }
+    if (best >= 0) { out.add(i); out.add(best); }
+  }
+  return out;
+}
 
 /** The words of a transaction's text, padded with spaces so whole words can be looked up. */
 const textOf = (m: MerchantInfo, t: { description: string; memo?: string }) => ` ${m.key} ${plainWords(t.description)} ${plainWords(t.memo || '')} `.replace(/\s+/g, ' ');
@@ -171,16 +200,20 @@ function classify(ctx: Ctx, id: string, t: RawTxn): PlanItem {
 
   if (m.kind === 'transfer') return skip('transfer');
   if (m.kind === 'cardPayment') return skip('card payment');
+  // It arrives in (or comes from) another of your accounts in this same file.
+  const internal = ctx.internal.has(id);
   if (moneyIn) {
     const s = ctx.data.settings;
-    const isPay = m.kind === 'payroll' || [s.pay.paycheckCap, s.pay2?.paycheckCap].some((cap) => cap && Math.abs(Number(cap) - t.flow) < 1);
-    if (isPay) return skip('paycheck');
+    if (m.kind === 'payroll') return skip('paycheck');
+    if (internal) return skip('transfer');
+    if ([s.pay.paycheckCap, s.pay2?.paycheckCap].some((cap) => cap && Math.abs(Number(cap) - t.flow) < 1)) return skip('paycheck');
     if (m.kind === 'interest' || m.kind === 'p2p' || !m.key || !ctx.model.byKey.has(m.key)) return skip('money in');
   }
   let billGuess: BillHit['guess'];
   if (!moneyIn) {
     const bill = billMatch(ctx, t, m);
     if (bill.sure) return { ...skip('bill'), txn: { ...txn, status: 'skipped', how: `bill:${bill.sure.name}`, billId: bill.sure.id } };
+    if (internal) return skip('transfer');
     billGuess = bill.guess;
   }
 
@@ -221,9 +254,10 @@ export function planImport(data: AppData, parsed: ParsedStatement, today: IsoDat
     const info = describeMerchant(b.name);
     return { ...b, key: info.key, known: info.known, words: nameWords(b.name), strict: GENERAL_STORES.has(info.key) || model.byKey.has(info.key) };
   }).filter((b) => b.key);
-  const ctx: Ctx = { data, model, today, bills, usedEntries: new Set() };
-  const known = new Set(data.bank.txns.map((t) => t.id));
   const ids = txnIds(parsed.txns);
+  const internal = new Set([...internalPairs(parsed.txns)].map((i) => ids[i]));
+  const ctx: Ctx = { data, model, today, bills, usedEntries: new Set(), internal };
+  const known = new Set(data.bank.txns.map((t) => t.id));
   const items: PlanItem[] = [];
   let alreadyImported = 0, pending = 0;
   parsed.txns.forEach((t, i) => {

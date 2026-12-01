@@ -122,6 +122,28 @@ details.disclosure > summary::-webkit-details-marker { display: none; }
 details.disclosure > summary svg { width: 16px; height: 16px; color: var(--muted); transition: transform var(--dur-2) var(--ease-out); }
 details.disclosure[open] > summary svg { transform: rotate(180deg); }
 details.disclosure:not(.card) > summary { padding: 6px 0; }
+
+/* Import preview and To review: spending and what needs a look first, money that isn't spending folded away. */
+.bi-summary { gap: 14px; padding: 16px; }
+.bi-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.bi-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 15px; background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
+.bi-stat.attention { background: color-mix(in oklab, var(--brass) 9%, var(--surface-2)); border-color: color-mix(in oklab, var(--brass) 35%, var(--line)); }
+.bi-stat-label { font-size: 13px; font-weight: 750; color: var(--muted); }
+.bi-stat-value { font-size: 26px; line-height: 1.1; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.bi-stat-sub { font-size: 13px; font-weight: 600; color: var(--muted); line-height: 1.35; }
+.bi-note { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--text-2); }
+details.bi-group { display: block; }
+.bi-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; min-height: 56px; }
+.bi-group:not(details) > .bi-head { border-bottom: 1px solid var(--line); }
+details.bi-group[open] > .bi-head { border-bottom: 1px solid var(--line); }
+.bi-sum { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bi-title { font-size: 15.5px; font-weight: 800; display: inline-flex; align-items: center; gap: 8px; }
+.bi-sub { font-size: 13px; font-weight: 600; color: var(--muted); line-height: 1.4; }
+.bi-count { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 800; color: var(--text-2); background: var(--surface-3); }
+.bi-group .row .title { font-size: 14.5px; }
+.bi-skip-group + .bi-skip-group { border-top: 1px solid var(--line); }
+.bi-group-head { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px 4px; font-size: 12.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.bi-foot { padding: 0 4px; line-height: 1.45; }
 .mini-table .block-sub { display: block; font-size: 11px; font-weight: 650; margin-top: 1px; }
 .cp.with-icon { display: inline-flex; align-items: center; gap: 6px; }
 .cp.with-icon svg { width: 14px; height: 14px; }

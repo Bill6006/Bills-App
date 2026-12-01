@@ -14,7 +14,7 @@ import { Amount, Note } from '../components/bits';
 import { MoneyInput, Select } from '../components/controls';
 import { IconCheckCircle, IconChevronDown, IconClose, IconPlus, IconReceipt } from '../icons';
 import { openItemEditor } from '../screens/plan/ItemEditor';
-import { skipReason } from './bankText';
+import { groupSkipped, skipReason, skipSummary } from './bankText';
 import { quickActions } from './quickActions';
 
 export function openReview() {
@@ -40,16 +40,21 @@ function ReviewSheet({ onClose }: { onClose: () => void }) {
         <div className="empty"><IconCheckCircle /><div className="t">All caught up</div><div className="t-sm">Every imported purchase has a budget. You can still change one from Spending › History.</div></div>
       )}
       {skipped.length > 0 && (
-        <details className="disclosure card flush">
-          <summary className="pad"><span className="lbl">Not spending in your last import ({skipped.length})</span><IconChevronDown /></summary>
-          <div className="list">
-            {skipped.map((t) => (
-              <div key={t.id} className="row no-lead">
-                <span className="main-col"><span className="title">{t.merchant}</span><span className="sub">{fmtShort(parseISOToMs(t.date))} · {fmtMoney(Math.abs(t.amount))}{t.amount > 0 ? ' in' : ''} · {skipReason(t.how)}</span></span>
-                <span className="trail"><button type="button" className="btn ghost sm" onClick={() => update((d) => reviewAgain(d, t.id), { undo: `${t.merchant} moved to review` })}>It's spending</button></span>
+        <details className="disclosure card flush bi-group">
+          <summary className="bi-head"><span className="bi-sum"><span className="bi-title">Not spending in your last import <span className="bi-count">{skipped.length}</span></span><span className="bi-sub">{skipSummary(skipped, (t) => t.how)}</span></span><IconChevronDown /></summary>
+          {groupSkipped(skipped, (t) => t.how).map(({ group, items: list }) => (
+            <div key={group.key} className="bi-skip-group">
+              <div className="bi-group-head"><span>{group.title}</span><span>{list.length}</span></div>
+              <div className="list">
+                {list.map((t) => (
+                  <div key={t.id} className="row no-lead">
+                    <span className="main-col"><span className="title">{t.merchant}</span><span className="sub">{fmtShort(parseISOToMs(t.date))} · {fmtMoney(Math.abs(t.amount))}{t.amount > 0 ? ' in' : ''}{group.key === 'bill' ? ` · ${skipReason(t.how)}` : ''}</span></span>
+                    <span className="trail"><button type="button" className="btn ghost sm" onClick={() => update((d) => reviewAgain(d, t.id), { undo: `${t.merchant} moved to review` })}>It's spending</button></span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </details>
       )}
     </Sheet>
