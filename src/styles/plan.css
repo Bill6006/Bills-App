@@ -151,26 +151,50 @@ details.disclosure:not(.card) > summary { padding: 6px 0; }
 .save-t { color: var(--save); }
 .opt-body { display: flex; flex-direction: column; gap: 14px; transition: opacity var(--dur-2); }
 .opt-body.is-stale { opacity: .55; }
-.opt-hero { gap: 8px; }
-.opt-hero .card-head { align-items: center; }
-.opt-hero-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.opt-hero .money { margin: 0; }
-.opt-principle { padding-top: 8px; border-top: 1px solid var(--line); }
+.page-head .page-actions .seg { flex-shrink: 0; }
+/* The answer */
+.opt-verdict { gap: 12px; }
+.opt-headline { font-size: 22px; font-weight: 800; letter-spacing: -.012em; line-height: 1.2; margin: -2px 0 0; }
+.opt-headline.sm { font-size: 19px; margin: 0; }
+.opt-verdict > .sub { margin-top: -6px; }
+.opt-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.opt-stat {
+  display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line); font-size: var(--fs-sm); font-weight: 750; font-variant-numeric: tabular-nums;
+}
+.opt-stat .k { color: var(--muted); font-weight: 650; }
+.opt-todo { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 15px; overflow: hidden; }
+.opt-todo-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; }
+.opt-todo-row + .opt-todo-row { border-top: 1px solid var(--line); }
+.opt-todo-row .main-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opt-todo-row .title { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opt-todo-row .trail { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.opt-todo-row .days { font-weight: 800; color: var(--bills); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.opt-costs { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.opt-costs ul, .opt-costs-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--text-2); font-weight: 600; line-height: 1.4; list-style: disc; }
+.opt-costs li, .opt-costs-list li { display: list-item; }
+.opt-costs li::marker, .opt-costs-list li::marker { color: var(--muted); }
+.opt-ok-title { display: flex; align-items: center; gap: 9px; font-size: 22px; font-weight: 800; letter-spacing: -.012em; }
+.opt-ok-title svg { width: 26px; height: 26px; color: var(--save); flex-shrink: 0; }
+.opt-lowest { display: flex; flex-direction: column; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
+.opt-lowest .money { margin: 2px 0 0; }
+.opt-alt { gap: 8px; border-color: color-mix(in oklab, var(--save) 30%, var(--line)); }
+.opt-alt .btn-row { margin-top: 2px; }
+/* Folded sections, closed until you open them */
+details.opt-more { display: block; }
+.opt-more > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.opt-more > summary::-webkit-details-marker { display: none; }
+.opt-more > summary .main-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opt-more .chev { width: 16px; height: 16px; color: var(--faint); transition: transform var(--dur-2); flex-shrink: 0; }
+.opt-more[open] .chev { transform: rotate(90deg); }
+.opt-more-body { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.opt-more-body > .list { margin: 0 -15px -14px; border-top: 1px solid var(--line); }
+.opt-more-body > .stack > .list { margin: 0 -15px -14px; }
+.opt-more button.row:disabled { cursor: default; }
+.opt-more button.row:disabled:hover { background: none; }
 .opt-period { align-items: start; }
 .opt-period .main-col { gap: 3px; }
 .opt-period .bills-line { color: var(--muted); font-size: 12px; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.confirm-row { padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 13px; background: color-mix(in oklab, var(--brass) 7%, transparent); }
-.rec-card { display: flex; flex-direction: column; gap: 10px; }
-.rec-card > .btn { align-self: flex-start; gap: 4px; }
-.rec-card > .btn svg { width: 14px; height: 14px; }
-.rec-card.rec-reserve { border-color: color-mix(in oklab, var(--save) 30%, var(--line)); }
-.rec-change { display: flex; flex-direction: column; gap: 2px; }
-.rec-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.rec-line .strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rec-line .days { font-weight: 800; white-space: nowrap; color: var(--bills); }
-.rec-gains { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); font-weight: 650; padding-top: 8px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.opt-change { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.opt-change > .btn { align-self: flex-start; }
 .opt-foot { text-align: center; padding: 2px 8px 6px; }
 .checks { display: flex; flex-direction: column; gap: 6px; }
 .check { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; font-size: var(--fs-sm); font-weight: 650; line-height: 1.35; }
@@ -186,13 +210,4 @@ details.disclosure:not(.card) > summary { padding: 6px 0; }
 .ba-row .amt { text-align: right; font-size: var(--fs-sm); }
 .ba-now { color: var(--muted); }
 .ba-changed { color: var(--text); }
-details.due-dates { display: block; }
-.due-dates > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.due-dates > summary::-webkit-details-marker { display: none; }
-.due-dates .due-head .main-col { display: flex; flex-direction: column; gap: 2px; }
-.due-dates .chev { width: 16px; height: 16px; color: var(--faint); transition: transform var(--dur-2); flex-shrink: 0; }
-.due-dates[open] .chev { transform: rotate(90deg); }
-.due-dates > p { margin: 10px 0 4px; }
-.due-dates .list { margin: 0 -15px -14px; border-top: 1px solid var(--line); }
-.due-dates button.row:disabled { cursor: default; }
-.due-dates button.row:disabled:hover { background: none; }
+.confirm-row { padding: 6px 12px; border: 1px solid var(--line-2); border-radius: 13px; background: color-mix(in oklab, var(--brass) 7%, transparent); }

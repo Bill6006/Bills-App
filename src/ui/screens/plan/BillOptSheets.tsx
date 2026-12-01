@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  allowedDays, applyChange, confirmedChange, describeDays, dueDayLabel as dayName, measure, optItems, planChange, reserveStartMonth, switchCheck, withPlan,
+  allowedDays, applyChange, confirmedChange, describeDays, dueDayLabel as dayName, measure, reserveFunding, optItems, planChange, reserveStartMonth, switchCheck, withPlan,
   type DueDateChange, type OptItem,
 } from '../../../engine/billOpt';
 import { daysInMonth, fmtMonthLong, fmtShort, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
@@ -137,7 +137,8 @@ function ConfirmReserveSheet({ amount, onClose }: { amount: number; onClose: () 
   const live = useMemo(() => {
     if (!ok) return null;
     const after = withPlan(data, [], { amount: round2(value), from });
-    return { impact: unassignedImpact(data, after, today, { count: 4 }), now: measure(data, today, months), m: measure(after, today, months) };
+    const now = measure(data, today, months), m = measure(after, today, months);
+    return { impact: unassignedImpact(data, after, today, { count: 4 }), now, m, f: reserveFunding(now, m, { amount: round2(value), from }) };
   }, [data, today, months, value, from, ok]);
   const save = () => {
     update((d) => { d.settings.reserve = { amount: round2(value), from }; }, { undo: `Smoothing reserve: ${fmtMoney(value)}` });
@@ -158,9 +159,12 @@ function ConfirmReserveSheet({ amount, onClose }: { amount: number; onClose: () 
             <Check ok={live.m.equalMoves}>{live.m.equalMoves ? 'Both paychecks in a month still move the same amount to Bills.' : 'Paychecks in the same month would move different amounts.'}</Check>
           </div>
           <Note tone="info">
-            {live.m.startNow > 0.004
-              ? <>On {fmtShort(parseISOToMs(`${from}-01`))} the plan asks you to add {fmtMoney(live.m.startNow)} to the Bills account.</>
-              : <>It comes out of the extra handed back on {fmtShort(parseISOToMs(`${from}-01`))}{live.m.startNow < -0.004 ? <>; {fmtMoney(-live.m.startNow)} of it is still yours to move out</> : null}. If you already moved that out, move {fmtMoney(value)} back.</>}
+            {live.f.fromExtra >= round2(value) - 0.005
+              ? <>It comes out of the {fmtMoney(live.f.extra)} extra handed back on {fmtShort(parseISOToMs(live.f.on))}{live.f.left > 0.004 ? <>; {fmtMoney(live.f.left)} of it is still yours to move out</> : null}.</>
+              : live.f.fromExtra > 0.004
+                ? <>On {fmtShort(parseISOToMs(live.f.on))}, keep {fmtMoney(live.f.fromExtra)} of that day's extra in Bills and add {fmtMoney(live.f.add)}.</>
+                : <>On {fmtShort(parseISOToMs(live.f.on))}, add {fmtMoney(value)} to the Bills account.</>}
+            {from === today.slice(0, 7) && live.f.fromExtra > 0.004 ? <> If you already moved that extra out, move it back.</> : null}
           </Note>
           <ImpactPreview impact={live.impact} title="Unassigned each paycheck" />
         </>

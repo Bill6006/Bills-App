@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addDaysMs, fmtMedium, fmtMonthLong, fmtRange, fmtShort, parseISOToMs } from '../../../engine/dates';
+import { addDaysMs, addMonthsKey, fmtMedium, fmtMonthLong, fmtRange, fmtShort, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { loanOutlook } from '../../../engine/loans';
 import type { ThemePref } from '../../../engine/types';
@@ -26,7 +26,7 @@ import { BankPage } from './BankPage';
 import { SyncPage } from './SyncPage';
 import { PayAccountsCard } from './PayAccounts';
 import { BillOptPage } from './BillOpt';
-import { pinches, reserveStartMonth } from '../../../engine/billOpt';
+import { MIN_GAIN, pinches, reserveStartMonth } from '../../../engine/billOpt';
 import { syncAvailable } from '../../../sync/config';
 import { syncedAgo, turnOff, useSync, type SyncView } from '../../../sync/sync';
 import { IconRefresh } from '../../icons';
@@ -81,7 +81,20 @@ function Hub() {
   const backupAge = data.meta.lastBackupAt ? Math.floor((Date.now() - Date.parse(data.meta.lastBackupAt)) / 86400000) : null;
   const sync = useSync();
   // The biggest extra Bills move due dates cause in the next 12 months (from the plan already on screen).
-  const pinch = useMemo(() => pinches(data, today, 12, engine).reduce<{ extra: number } | null>((m, p) => (!m || p.extra > m.extra ? p : m), null), [data, today, engine]);
+  // What fixing due-date timing would hand back per paycheck over the next 12 months (from the plan already on screen):
+  // on average and at most. Under Bill Optimization's threshold it's "No changes needed", as on that page.
+  const timing = useMemo(() => {
+    const list = pinches(data, today, 12, engine);
+    let total = 0, count = 0, max = 0;
+    for (let i = 0; i < 12; i++) {
+      const p = engine.plan(addMonthsKey(mk, i));
+      const ahead = p.paydays.filter((ms) => ms >= todayMs).length;
+      const pin = list.find((x) => x.mk === p.mk);
+      count += ahead;
+      if (pin && ahead) { total += pin.extra * ahead; max = Math.max(max, pin.extra); }
+    }
+    return { avg: count ? round2(total / count) : 0, max };
+  }, [data, today, engine, mk, todayMs]);
 
   return (
     <div className="page page-narrow">
@@ -115,8 +128,8 @@ function Hub() {
         <Tile icon={<IconShield />} tone="w" title="Safety net" to="/plan/safety"
           value={`${fmtMoney(s.cushion)} cushion`} sub={s.pocket.minimumSurvival > 0 ? `Warn under ${fmtMoney(s.pocket.minimumSurvival)}` : 'No minimum set'} />
         <Tile icon={<IconCalendar />} tone="b" title="Bill Optimization" to="/plan/optimize"
-          value={pinch ? `Up to ${fmtMoney(pinch.extra)} more a paycheck` : 'Bills are spread well'}
-          sub={pinch ? 'By moving due dates or a reserve' : 'Every paycheck moves an even share'} />
+          value={timing.avg >= MIN_GAIN ? `About ${fmtMoney(timing.avg)} more a paycheck` : timing.max >= MIN_GAIN ? `Up to ${fmtMoney(timing.max)} more a paycheck` : 'No changes needed'}
+          sub={timing.avg >= MIN_GAIN || timing.max >= MIN_GAIN ? 'See what to change' : 'Your bills are spread well'} />
         <Tile icon={<IconFile />} tone="p" title="Bank import" to="/plan/bank"
           value={data.bank.lastImportAt ? `Imported ${fmtShort(Date.parse(data.bank.lastImportAt))}` : 'Not set up'}
           sub={data.bank.txns.some((t) => t.status === 'review') ? `${data.bank.txns.filter((t) => t.status === 'review').length} to review` : 'Files purchases for you'} />

@@ -42,6 +42,11 @@ export const DEFAULT_DAYS = { from: 1, to: 28 } as const;
 /** Differences under a dollar don't decide anything. */
 const TOL = 1;
 const MAX_CHANGES = 8;
+/**
+ * The smallest gain worth acting on, in dollars per paycheck (on your lowest paycheck or on average). A change below it
+ * isn't suggested, unless it means fewer paychecks under your Safety net or less money to add to Bills.
+ */
+export const MIN_GAIN = 10;
 
 // ---------- bills and loans ----------
 
@@ -291,6 +296,8 @@ export interface Metrics {
   added: number;
   /** This month's start: positive means add, negative means extra you could move out. */
   startNow: number;
+  /** The start-of-month adjustment on each 1st from this month on (positive: add; negative: extra you can move out). */
+  adjustments: Array<{ mk: MonthKey; amount: number }>;
   /** Average daily Bills balance the plan keeps, today to the end of the stretch. */
   avgBills: number;
   lowestBills: number;
@@ -334,19 +341,21 @@ export function measure(data: AppData, today: IsoDate, months: number): Metrics 
   }
   const adjust = (mk: MonthKey) => round2(e.plan(mk).seedWanted - monthEndWorking(e.plan(addMonthsKey(mk, -1))));
   const releases: Metrics['releases'] = [];
+  const adjustments: Metrics['adjustments'] = [{ mk: m0, amount: adjust(m0) }];
   let released = 0, added = 0;
   for (let i = 1; i <= months; i++) {
     const mk = addMonthsKey(m0, i);
     const a = adjust(mk);
+    adjustments.push({ mk, amount: a });
     if (a < 0) { released += -a; releases.push({ mk, amount: round2(-a) }); } else added += a;
   }
   return summarize(months, periods, {
-    released: round2(released), releases, added: round2(added), startNow: adjust(m0),
+    released: round2(released), releases, added: round2(added), startNow: adjustments[0].amount, adjustments,
     avgBills: billsDays ? round2(billsSum / billsDays) : 0, lowestBills: Number.isFinite(lowestBills) ? round2(lowestBills) : 0, equalMoves,
   });
 }
 
-function summarize(months: number, periods: PeriodResult[], rest: Pick<Metrics, 'released' | 'releases' | 'added' | 'startNow' | 'avgBills' | 'lowestBills' | 'equalMoves'>): Metrics {
+function summarize(months: number, periods: PeriodResult[], rest: Pick<Metrics, 'released' | 'releases' | 'added' | 'startNow' | 'adjustments' | 'avgBills' | 'lowestBills' | 'equalMoves'>): Metrics {
   const n = periods.length || 1;
   const sum = (f: (p: PeriodResult) => number) => periods.reduce((t, p) => t + f(p), 0);
   const min = (f: (p: PeriodResult) => number) => (periods.length ? Math.min(...periods.map(f)) : 0);
@@ -424,6 +433,18 @@ export function compareScores(a: Score, b: Score): number {
   if (Math.abs(a.cost - b.cost) >= TOL) return a.cost - b.cost;
   if (a.tight !== b.tight) return a.tight - b.tight;
   return a.shift - b.shift;
+}
+
+/** Average Unassigned per counted paycheck. */
+export const meanUnassigned = (x: Pick<Score, 'sorted'>) => (x.sorted.length ? x.sorted.reduce((t, u) => t + u, 0) / x.sorted.length : 0);
+
+/**
+ * Whether `a` leaves you meaningfully better off than `b`: better by the ranking, and with less to add to Bills, fewer
+ * paychecks under your Safety net, or at least MIN_GAIN more on your lowest paycheck or on average.
+ */
+export function worthIt(a: Score, b: Score): boolean {
+  if (comparePrimary(a, b) >= 0) return false;
+  return a.adds < b.adds - 0.01 || a.below < b.below || a.min - b.min >= MIN_GAIN - 0.005 || meanUnassigned(a) - meanUnassigned(b) >= MIN_GAIN - 0.005;
 }
 
 /** Steps 1–5 of the ranking: negative when `a` leaves you better off. */
@@ -734,22 +755,43 @@ export function optimize(data: AppData, today: IsoDate, months: number): Optimiz
     }
     return { choice: c, score: sc };
   };
+  // Then drop any change that isn't worth a call (it adds less than MIN_GAIN), the least useful first.
+  const material = (sel: { choice: number[]; score: Score }): { choice: number[]; score: Score } => {
+    let c = sel.choice.slice();
+    let sc = sel.score;
+    for (;;) {
+      let drop: { choice: number[]; score: Score; gain: number } | null = null;
+      for (const i of movable) {
+        if (c[i] === 0) continue;
+        const cand = c.slice();
+        cand[i] = 0;
+        const s2 = score(cand);
+        if (worthIt(sc, s2)) continue;
+        const gain = meanUnassigned(sc) - meanUnassigned(s2);
+        if (!drop || gain < drop.gain) drop = { choice: cand, score: s2, gain };
+      }
+      if (!drop) return { choice: c, score: sc };
+      c = drop.choice;
+      sc = drop.score;
+    }
+  };
+  const tidy = (choice: number[]) => material(prune(choice));
 
   const recs: Array<{ kind: RecommendationKind; choice: number[]; score: Score }> = [];
   if (path.length) {
-    const best = prune(cur);
-    if (best.score.changes > 0 && comparePrimary(best.score, current) < 0) {
+    const best = tidy(cur);
+    if (best.score.changes > 0 && worthIt(best.score, current)) {
       // Fewest changes that give the same lowest paycheck and Safety net result.
       let fewest: { choice: number[]; score: Score } | null = null;
       for (const step of path) {
-        const p = prune(step.choice);
+        const p = tidy(step.choice);
         if (p.score.changes < best.score.changes && Math.abs(p.score.adds - best.score.adds) < 0.01 && p.score.min >= best.score.min - TOL && p.score.below <= best.score.below) { fewest = p; break; }
       }
       // The one change that helps most, when the best takes several.
-      const one = path[0] && best.score.changes > 1 ? prune(path[0].choice) : null;
+      const one = path[0] && best.score.changes > 1 ? tidy(path[0].choice) : null;
       recs.push({ kind: 'best', ...best });
-      if (fewest && !sameChoice(fewest.choice, best.choice)) recs.push({ kind: 'fewest', ...fewest });
-      if (one && one.score.changes === 1 && !recs.some((r) => sameChoice(r.choice, one.choice)) && comparePrimary(one.score, current) < 0) recs.push({ kind: 'one', ...one });
+      if (fewest && !sameChoice(fewest.choice, best.choice) && worthIt(fewest.score, current)) recs.push({ kind: 'fewest', ...fewest });
+      if (one && one.score.changes === 1 && !recs.some((r) => sameChoice(r.choice, one.choice)) && worthIt(one.score, current)) recs.push({ kind: 'one', ...one });
     }
   }
 
@@ -783,13 +825,62 @@ export function optimize(data: AppData, today: IsoDate, months: number): Optimiz
   const reserveNeeded = search.reserveNeeded(keep);
   if (reserveNeeded > 0) {
     const sc = score(keep, reserveNeeded);
-    if (comparePrimary(sc, current) < 0) {
+    if (worthIt(sc, current)) {
       recommendations.push({ kind: 'reserve', changes: [], reserve: { amount: reserveNeeded, from: search.frames[search.reserveFrom].mk }, score: sc, reserveAfter: 0 });
     }
   }
   // Best outcome first; when two leave you equally well off, date changes come before the reserve (they set nothing aside).
   recommendations.sort((a, b) => comparePrimary(a.score, b.score));
   return { months, items, current, reserveNeeded, recommendations, search };
+}
+
+export interface OptionChoice {
+  /** What to do: the best date changes, or the reserve when no date change helps. Null: no changes needed. */
+  primary: Recommendation | null;
+  /** The reserve beside the date changes, when it does as well (same) or better. */
+  reserve: { rec: Recommendation; better: boolean } | null;
+  /** Everything else (other date options, or a reserve that does less), for "Other options". */
+  others: Recommendation[];
+}
+
+/** Splits the suggestions into the one to act on, the reserve alternative and the rest. */
+export function chooseOptions(recs: Recommendation[]): OptionChoice {
+  const dates = recs.filter((r) => r.kind !== 'reserve').sort((a, b) => compareScores(a.score, b.score));
+  const res = recs.find((r) => r.kind === 'reserve') ?? null;
+  const primary = dates[0] ?? res;
+  const others = dates.slice(1);
+  let reserve: OptionChoice['reserve'] = null;
+  if (res && primary && primary !== res) {
+    const c = comparePrimary(res.score, primary.score);
+    if (c <= 0) reserve = { rec: res, better: c < 0 };
+    else others.push(res);
+  }
+  return { primary, reserve, others };
+}
+
+/** How a reserve gets into the Bills account on the 1st it starts. */
+export interface ReserveFunding {
+  on: IsoDate;
+  /** Extra handed back that day without the reserve. */
+  extra: number;
+  /** How much of that extra stays in Bills for the reserve. */
+  fromExtra: number;
+  /** What has to be added that day on top. */
+  add: number;
+  /** Extra still yours to move out that day. */
+  left: number;
+}
+
+export function reserveFunding(now: Pick<Metrics, 'adjustments'>, after: Pick<Metrics, 'adjustments'>, reserve: { amount: number; from: MonthKey }): ReserveFunding {
+  const at = (m: Pick<Metrics, 'adjustments'>) => m.adjustments.find((a) => a.mk === reserve.from)?.amount ?? 0;
+  const a0 = at(now), a1 = at(after);
+  const extra = round2(Math.max(0, -a0));
+  const left = round2(Math.max(0, -a1));
+  return {
+    on: `${reserve.from}-01`, extra, left,
+    fromExtra: round2(Math.max(0, Math.min(reserve.amount, extra - left))),
+    add: round2(Math.max(0, Math.max(0, a1) - Math.max(0, a0))),
+  };
 }
 
 /** The data a recommendation describes (dates switched and/or the reserve on), for measuring and previewing. */

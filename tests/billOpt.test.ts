@@ -4,9 +4,10 @@ import { makeBackupText, parseImportText } from '../src/data/backup';
 import { upgradeData } from '../src/data/upgrade';
 import { addMonthsKey, isoDate, parseISOToMs } from '../src/engine/dates';
 import {
-  allowedDays, applyChange, buildSearch, comparePrimary, cycleStart, describeDays, measure, optimize, optItems, payPeriodBills,
-  pendingSwitches, pinches, planChange, recommendationData, reserveStartMonth, switchCheck, undoChange, withPlan,
+  allowedDays, applyChange, buildSearch, chooseOptions, comparePrimary, cycleStart, describeDays, measure, MIN_GAIN, optimize, optItems,
+  payPeriodBills, pendingSwitches, pinches, planChange, recommendationData, reserveFunding, reserveStartMonth, switchCheck, undoChange, withPlan,
 } from '../src/engine/billOpt';
+import { round2 } from '../src/engine/money';
 import { catchUpAutoPay, debtBillsForMonth, missedDueDates, nextDueFor, payoffSchedule } from '../src/engine/loans';
 import { PlanEngine, transferMath } from '../src/engine/plan';
 import { occurrencesForMonth } from '../src/engine/schedule';
@@ -430,5 +431,59 @@ describe('saving and loading', () => {
     expect(loaded.bills[2].dateChange).toBeUndefined();
     expect(loaded.settings.reserve).toBeUndefined();
     expect(loaded.prefs.billOptMonths).toBeUndefined();
+  });
+});
+
+describe('what Bill Optimization recommends', () => {
+  it("doesn't suggest a change worth less than $10 a paycheck", () => {
+    const d = data();
+    d.settings.pocket.minimumSurvival = 0;
+    // A car payment of $832 is just $6 over an even share in the months it overlaps three childcare Mondays.
+    d.debts[0].minPayment = 432;
+    const p = pinches(d, TODAY, 12);
+    expect(p.length).toBeGreaterThan(0);
+    expect(Math.max(...p.map((x) => x.extra))).toBeLessThan(MIN_GAIN);
+    const o = optimize(d, TODAY, 12);
+    expect(o.recommendations).toEqual([]);
+    expect(chooseOptions(o.recommendations)).toEqual({ primary: null, reserve: null, others: [] });
+  });
+
+  it('puts the date changes first, and the reserve beside them when it does as well or better', () => {
+    const same = chooseOptions(optimize(data(), TODAY, 12).recommendations);
+    expect(same.primary?.kind).toBe('best');
+    expect(same.primary?.changes.map((c) => c.key)).toEqual(['loan:car']);
+    expect(same.reserve).toMatchObject({ rec: { kind: 'reserve' }, better: false });
+    // Only small bills can move, and they can't cover it all: the reserve does better and says so.
+    const partial = data();
+    partial.debts[0].dueFlex = { fixed: true };
+    partial.bills.find((b) => b.id === 'ins')!.dueFlex = { fixed: true };
+    const p = chooseOptions(optimize(partial, TODAY, 12).recommendations);
+    expect(p.primary?.kind).not.toBe('reserve');
+    expect(p.primary!.changes.every((c) => ['bill:gym', 'bill:stream'].includes(c.key))).toBe(true);
+    expect(p.reserve?.better).toBe(true);
+    // Nothing can move: the reserve is the recommendation itself.
+    const locked = data();
+    for (const b of locked.bills) b.dueFlex = { fixed: true };
+    locked.debts[0].dueFlex = { fixed: true };
+    const l = chooseOptions(optimize(locked, TODAY, 12).recommendations);
+    expect(l.primary?.kind).toBe('reserve');
+    expect(l.reserve).toBeNull();
+  });
+
+  it('says where a reserve comes from on the 1st it starts', () => {
+    const d = data();
+    const o = optimize(d, TODAY, 12);
+    const rec = o.recommendations.find((r) => r.kind === 'reserve')!;
+    const now = measure(d, TODAY, 12), after = measure(recommendationData(d, rec), TODAY, 12);
+    const f = reserveFunding(now, after, rec.reserve!);
+    expect(f.on).toBe('2026-12-01');
+    // Whatever the extra handed back that day doesn't cover is added; whatever's left over is still yours.
+    expect(round2(f.fromExtra + f.add)).toBe(rec.reserve!.amount);
+    expect(round2(f.extra - f.fromExtra)).toBe(f.left);
+    // Starting next month instead, it comes from next month's 1st.
+    const next = { amount: rec.reserve!.amount, from: '2027-01' };
+    const f2 = reserveFunding(now, measure(withPlan(d, [], next), TODAY, 12), next);
+    expect(f2.on).toBe('2027-01-01');
+    expect(round2(f2.fromExtra + f2.add)).toBe(next.amount);
   });
 });
