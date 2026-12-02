@@ -13,7 +13,7 @@ Every paycheck splits three ways: a fixed amount moves to your **Bills account**
 | Screen | What it answers |
 |---|---|
 | **Home** | What the Bills account should have today (and before today's bills), spending money left until payday, the next payday's split, anything that needs attention, what's coming up. |
-| **Timeline** | Every payday, bill and withdrawal with running balances, by pay period or month, with a Today line. Cards on a phone, a table on a desktop. |
+| **Timeline** | Every payday, bill and withdrawal with running balances, by pay period or month, with a Today line. Extra income shows on the day it's received, in green, marked **Added to Unassigned**; it never changes the Bills account or Savings balances, and tapping it opens it to view or edit. Cards on a phone, a table on a desktop. |
 | **Spending** | Budgets for the pay period or month, logging purchases and refunds, moving money between budgets, history with search, and trends. |
 | **Plan** | Income, bills, spending budgets, savings and withdrawals, loans, safety net, Bill Optimization, backup and settings. |
 
@@ -54,6 +54,8 @@ Below Payment method, a bill can also be labeled with the account it's paid from
 For a bill whose amount changes (electric, water), set **Amount type** to **Variable** when you add or edit it (existing bills are Fixed). Its amount becomes the usual amount for every due date. When a bill comes in, open that due date (on the Timeline or Home) and tap **Update this bill amount**: only that payment changes, at any upcoming due date however far away, and the Bills move, spending money, Unassigned, balances and warnings all follow, with a live preview before you save. The usual amount, other due dates and past months don't change. Update it again or tap **Use $…** to go back to the usual amount; the bill's editor lists the upcoming dates with their own amount, and saving the bill as Fixed drops them. Payment method, payment account and how it repeats stay as they are, and everything is saved, synced and backed up with your data.
 
 ## Paid early, late or a different amount
+
+**Extra income** (Plan › Income) is added to the paycheck of the pay period it lands in, as before, and the Payday breakdown still shows it as one **Extra income** line. The Timeline also lists each one on the date received (one that arrives before a month's first payday says which paycheck it's counted with; one set to every payday says so). A one-time income saved without a date isn't given one: it says **No date yet** under Plan › Income, isn't counted until you pick the date received, and then appears on that day.
 
 When a paycheck comes on a different day or in a different amount just once, tap **Different day or amount?** on Home's payday card (or the payday on the Timeline), or **Paid early? Start the new pay period today** on Spending (shown the last couple of days of a pay period). Pick the day the money came and how much; a live preview shows what it does to Unassigned. That paycheck then counts that way everywhere: its pay period (so a purchase that day lands in the new period), per-paycheck budgets, and the Bills and Savings moves (a different amount changes that pay period's spending money). The usual schedule and amount don't change, and either can be put back any time (Plan › Income lists these one-time changes).
 

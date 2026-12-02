@@ -13,6 +13,7 @@ import { Sheet } from '../components/Sheet';
 import { openEntry } from '../sheets/EntrySheet';
 import { openWhy } from '../sheets/WhySheet';
 import { IconArrowDown, IconArrowUp, IconChevronLeft, IconChevronRight, IconInfo } from '../icons';
+import { openExtraIncome } from './plan/Income';
 
 export function Timeline({ monthParam }: { monthParam?: string }) {
   const engine = useEngine();
@@ -164,6 +165,7 @@ function Day({ d, engine, todayRef, lowestMs }: { d: DayGroup; engine: PlanEngin
 
 function EntryRow({ e, first, engine, isLowest, past }: { e: Entry; first: boolean; engine: PlanEngine; isLowest: boolean; past: boolean }) {
   const isW = e.kind === 'withdrawal';
+  if (e.kind === 'income') return <IncomeRow e={e} first={first} past={past} />;
   return (
     <button type="button" className={`row tl-row ${e.kind === 'payday' ? 'is-pay' : ''} ${e.kind === 'adjust' ? 'is-adjust' : ''} ${isLowest ? 'is-low' : ''} ${past ? 'is-past' : ''} ${first ? '' : 'cont'}`} onClick={() => openEntry(engine, e)}>
       {first ? <DateBadge ms={e.ms} /> : <span className="datebadge" aria-hidden="true" />}
@@ -180,6 +182,30 @@ function EntryRow({ e, first, engine, isLowest, past }: { e: Entry; first: boole
         <span className="sub">{isW ? `Savings ${fmtMoney(e.savingsAfter)}` : fmtMoney(e.billsAfter)}</span>
       </span>
       <span className="tl-sav sub">{fmtMoney(e.savingsAfter)}</span>
+    </button>
+  );
+}
+
+/**
+ * Extra income received that day. It goes to Unassigned (through its paycheck), not the Bills account or Savings, so
+ * it shows no balance; tapping it opens the income to view or edit.
+ */
+function IncomeRow({ e, first, past }: { e: Entry; first: boolean; past: boolean }) {
+  const data = useActive();
+  const item = data.settings.otherIncomes.find((x) => x.id === e.itemId);
+  return (
+    <button type="button" className={`row tl-row is-income ${past ? 'is-past' : ''} ${first ? '' : 'cont'}`} onClick={() => item && openExtraIncome(item)}
+      aria-label={`${e.title}, plus ${fmtMoney(e.amount)}, ${e.detail}`}>
+      {first ? <DateBadge ms={e.ms} /> : <span className="datebadge" aria-hidden="true" />}
+      <span className="main-col">
+        <span className="title">{e.title}</span>
+        <span className="sub">{e.detail}</span>
+      </span>
+      <span className="tl-amt"><Amount value={e.amount} signed tone="pos" /></span>
+      <span className="trail tl-bal">
+        <span className="tl-amt-m"><Amount value={e.amount} signed tone="pos" /></span>
+      </span>
+      <span className="tl-sav sub" />
     </button>
   );
 }

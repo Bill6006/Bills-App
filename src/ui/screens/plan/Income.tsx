@@ -4,7 +4,7 @@ import { clampInt, clampPct, fmtMoney, round2 } from '../../../engine/money';
 import { getPaydaysForMonth, describeRule } from '../../../engine/schedule';
 import type { PayFrequency, PaySchedule, RecurringItem, Settings, TransferSplit } from '../../../engine/types';
 import { DEFAULT_PAY } from '../../../data/defaults';
-import { update, useActive, useStore } from '../../../state/store';
+import { activeData, update, useActive, useStore } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
 import { upcomingPaydays } from '../../../state/models';
 import { Amount, Note } from '../../components/bits';
@@ -14,6 +14,21 @@ import { nextOccurrences, openItemEditor } from './ItemEditor';
 import { PlanHeader, useOpenOnRoute } from './common';
 import { unassignedImpact } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
+
+/** A one-time extra income saved without a date (it isn't counted anywhere until it has one). */
+const undated = (x: RecurringItem) => x.rule?.type === 'one_time' && !isValidIso(x.rule.anchor || '');
+
+/** View or edit one extra income (or add one): the same editor, save and delete everywhere it opens from. */
+export function openExtraIncome(item?: RecurringItem) {
+  const save = (next: RecurringItem) => {
+    const exists = activeData().settings.otherIncomes.some((x) => x.id === next.id);
+    update((d) => {
+      d.settings.otherIncomes = exists ? d.settings.otherIncomes.map((x) => (x.id === next.id ? next : x)) : [...d.settings.otherIncomes, next];
+    }, { undo: exists ? 'Extra income saved' : 'Extra income added' });
+  };
+  const remove = (x: RecurringItem) => update((d) => { d.settings.otherIncomes = d.settings.otherIncomes.filter((y) => y.id !== x.id); }, { undo: `${x.name || 'Extra income'} deleted` });
+  openItemEditor({ kind: 'income', item, onSave: save, onDelete: remove });
+}
 
 const FREQS: Array<{ value: PayFrequency; label: string }> = [
   { value: 'semimonthly', label: 'Twice a month' },
@@ -165,12 +180,7 @@ export function IncomePage({ sub }: { sub?: string }) {
   }, [data, today, startCaps]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPay2 = (p: PaySchedule | null) => update((d) => { d.settings.pay2 = p; }, p ? {} : { undo: 'Second paycheck removed' });
 
-  const saveExtra = (item: RecurringItem) => update((d) => {
-    const exists = d.settings.otherIncomes.some((x) => x.id === item.id);
-    d.settings.otherIncomes = exists ? d.settings.otherIncomes.map((x) => (x.id === item.id ? item : x)) : [...d.settings.otherIncomes, item];
-  }, { undo: s.otherIncomes.some((x) => x.id === item.id) ? 'Extra income saved' : 'Extra income added' });
-  const removeExtra = (item: RecurringItem) => update((d) => { d.settings.otherIncomes = d.settings.otherIncomes.filter((x) => x.id !== item.id); }, { undo: `${item.name || 'Extra income'} deleted` });
-  const openExtra = (item?: RecurringItem) => openItemEditor({ kind: 'income', item, onSave: saveExtra, onDelete: removeExtra });
+  const openExtra = openExtraIncome;
   useOpenOnRoute(sub === 'extra-new', '/plan/income', () => openExtra());
 
   const extras = [...s.otherIncomes].sort((a, b) => (nextOccurrences(a, s, today, 1)[0] ?? 9e15) - (nextOccurrences(b, s, today, 1)[0] ?? 9e15));
@@ -211,7 +221,11 @@ export function IncomePage({ sub }: { sub?: string }) {
               const n = nextOccurrences(x, s, today, 1)[0];
               return (
                 <button key={x.id} type="button" className="row no-lead" onClick={() => openExtra(x)}>
-                  <span className="main-col"><span className="title">{x.name || 'Extra income'}</span><span className="sub">{describeRule(x.rule)}{n != null ? ` · next ${fmtShort(n)}` : ' · already happened'}</span></span>
+                  <span className="main-col"><span className="title">{x.name || 'Extra income'}</span>
+                    {undated(x)
+                      ? <span className="sub warn-t">No date yet: tap to add the date you received it</span>
+                      : <span className="sub">{describeRule(x.rule)}{n != null ? ` · next ${fmtShort(n)}` : ' · already happened'}</span>}
+                  </span>
                   <span className="trail"><Amount value={x.amount} tone="pos" signed /></span>
                 </button>
               );

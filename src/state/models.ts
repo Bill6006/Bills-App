@@ -11,7 +11,7 @@ import type { MonthPlan, PlanEngine, PlanRow } from '../engine/plan';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex, type MinimumInfo } from '../engine/pocket';
 import { nextPeriod, periodForDate, periodSpendingLimit, snapshotForRange, type Period, type Snapshot } from '../engine/spending';
 import { spendTotals, type SpendTotals } from './spendingModels';
-import { getPaydaysForPay, paydayAmountInfo, paydayMoveTo } from '../engine/schedule';
+import { getPaydaysForPay, occurrencesForMonth, paydayAmountInfo, paydayMoveTo } from '../engine/schedule';
 
 export interface PaydayInfo {
   ms: number;
@@ -100,8 +100,12 @@ export function lowestBetween(engine: PlanEngine, fromMs: number, toMs: number):
 export interface Entry {
   key: string;
   ms: number;
-  /** adjust: the plan's start-of-month reset (extra left over you can move out, or money to add). */
-  kind: 'payday' | 'bill' | 'withdrawal' | 'adjust';
+  /**
+   * adjust: the plan's start-of-month reset (extra left over you can move out, or money to add).
+   * income: extra income received that day. Shown in the Timeline only: it goes to Unassigned through the paycheck it's
+   * counted with, never to the Bills account or Savings, so the balances after it are the ones before it.
+   */
+  kind: 'payday' | 'bill' | 'withdrawal' | 'adjust' | 'income';
   title: string;
   detail?: string;
   /** Effect on the Bills account (payday: +transfer, bill: −amount) or Savings (withdrawal: −amount). */
@@ -111,6 +115,10 @@ export interface Entry {
   savingsAfter: number;
   itemId?: string;
   debtId?: string;
+  /** income: the payday whose paycheck it's counted with (a later one when it arrives before the month's first payday). */
+  creditedMs?: number;
+  /** income: it comes with every paycheck, so it has no date of its own. */
+  everyPayday?: boolean;
 }
 
 /** Every money movement on a day, with running balances after each one. */
@@ -154,6 +162,42 @@ export function entriesForDay(engine: PlanEngine, ms: number): Entry[] {
     const ev = engine.data.events.find((x) => x.id === e.id);
     out.push({ key: `wd-${ms}-${e.id}-${i}`, ms, kind: 'withdrawal', title: ev ? (ev.item ? `${ev.event}: ${ev.item}` : ev.event) : e.name, amount: -Number(e.amount || 0), billsAfter: bills, savingsAfter: savings, itemId: e.id });
   });
+  return out;
+}
+
+/**
+ * Extra income received on a day, one entry each, with the balances it leaves unchanged. Uses the same dates and the
+ * same paycheck the plan counts it with (Plan › Income), so it's never counted a second time.
+ */
+export function incomeEntriesForDay(engine: PlanEngine, ms: number, bills: number, savings: number): Entry[] {
+  const items = engine.settings.otherIncomes || [];
+  if (!items.length) return [];
+  const mk = isoDate(ms).slice(0, 7);
+  const occ = occurrencesForMonth(mk, items, engine.settings).get(ms) || [];
+  if (!occ.length) return [];
+  const paydays = engine.plan(mk).paydays.slice().sort((a, b) => a - b);
+  // The paycheck it's added to: the last payday on or before it this month, else the month's first.
+  const credited = paydays.filter((p) => p <= ms).pop() ?? paydays[0];
+  return occ.filter((o) => Number(o.amount)).map((o, i) => {
+    const everyPayday = items.find((x) => x.id === o.id)?.rule?.type === 'perpay';
+    const later = credited != null && credited > ms;
+    return {
+      key: `inc-${ms}-${o.id}-${i}`, ms, kind: 'income' as const, title: o.name || 'Extra income',
+      detail: everyPayday ? 'Added to Unassigned · with each paycheck' : later ? `Added to Unassigned · counted with your ${fmtShort(credited!)} paycheck` : 'Added to Unassigned',
+      amount: round2(Number(o.amount)), billsAfter: bills, savingsAfter: savings, itemId: o.id,
+      ...(credited != null ? { creditedMs: credited } : {}), ...(everyPayday ? { everyPayday } : {}),
+    };
+  });
+}
+
+/** A day's Timeline entries: its money movements, with any extra income received that day after the payday. */
+export function timelineEntriesForDay(engine: PlanEngine, ms: number): Entry[] {
+  const out = entriesForDay(engine, ms);
+  let at = 0;
+  while (at < out.length && (out[at].kind === 'adjust' || out[at].kind === 'payday')) at++;
+  const before = at > 0 ? { bills: out[at - 1].billsAfter, savings: out[at - 1].savingsAfter } : balanceBeforeDay(engine, ms);
+  const income = incomeEntriesForDay(engine, ms, before.bills, before.savings);
+  if (income.length) out.splice(at, 0, ...income);
   return out;
 }
 
@@ -334,7 +378,7 @@ export function timelineModel(engine: PlanEngine, mk: MonthKey, group: 'period' 
   return ranges.map(({ start, end, period }) => {
     const days: DayGroup[] = [];
     for (let ms = start; ms <= end; ms = addDaysMs(ms, 1)) {
-      const entries = entriesForDay(engine, ms);
+      const entries = timelineEntriesForDay(engine, ms);
       const r = rowAt(engine, ms);
       if (!r) continue;
       if (density === 'activity' && !entries.length && ms !== todayMs) continue;

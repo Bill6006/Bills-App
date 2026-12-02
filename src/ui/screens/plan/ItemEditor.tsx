@@ -37,7 +37,9 @@ export function nextOccurrences(item: RecurringItem, settings: Settings, fromIso
   return out;
 }
 
-export function RulePicker({ rule, onChange, today }: { rule: Rule; onChange: (r: Rule) => void; today: IsoDate }) {
+/** `received`: the dates are when money arrives (extra income). A one-time one without a date shows no date, not today's. */
+export function RulePicker({ rule, onChange, today, received }: { rule: Rule; onChange: (r: Rule) => void; today: IsoDate; received?: boolean }) {
+  const noDate = !!received && rule.type === 'one_time' && !isValidIso(rule.anchor || '');
   const setType = (type: RuleType) => {
     if (type === rule.type) return;
     if (type === 'monthly_dom') onChange({ type, dom: rule.dom ?? (rule.anchor ? Number(rule.anchor.slice(8, 10)) : 1) });
@@ -61,9 +63,9 @@ export function RulePicker({ rule, onChange, today }: { rule: Rule; onChange: (r
         </div>
       )}
       {(rule.type === 'biweekly' || rule.type === 'annual_md' || rule.type === 'one_time') && (
-        <Field label={rule.type === 'biweekly' ? 'One of the dates' : rule.type === 'annual_md' ? 'Date (the year is ignored)' : 'Date'}
-          hint={rule.type === 'biweekly' ? 'Repeats every 14 days from here, both ways.' : undefined}>
-          {(id) => <DateInput id={id} value={rule.anchor || today} onChange={(v) => onChange({ type: rule.type, anchor: v })} />}
+        <Field label={rule.type === 'biweekly' ? 'One of the dates' : rule.type === 'annual_md' ? 'Date (the year is ignored)' : received ? 'Date received' : 'Date'}
+          hint={rule.type === 'biweekly' ? 'Repeats every 14 days from here, both ways.' : noDate ? 'No date yet. Pick the day you received it; until then it isn\'t counted.' : undefined}>
+          {(id) => <DateInput id={id} value={noDate ? '' : rule.anchor || today} onChange={(v) => onChange({ type: rule.type, anchor: v })} />}
         </Field>
       )}
       {rule.type === 'perpay' && <p className="sub">Lands on every payday, so it repeats as often as you're paid.</p>}
@@ -190,7 +192,7 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
           <p className="sub">{accounts.length > 0 ? 'Optional. Tap the selected one again to clear it. Change the list in Settings.' : 'Add payment accounts in Settings to label bills with them.'}</p>
         </div>
       )}
-      <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} /></div>
+      <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} received={kind === 'income'} /></div>
       {switching && (
         <Note tone={ruleChanged ? 'warn' : 'info'}>
           {ruleChanged

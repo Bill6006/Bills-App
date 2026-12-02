@@ -98,3 +98,68 @@ describe('running balances are continuous and exact', () => {
     });
   }
 });
+
+describe('extra income in the Timeline', async () => {
+  const { entriesForDay, paydayInfo, rowAt, timelineEntriesForDay } = await import('../src/state/models');
+  const { addDaysMs, monthEndMs, monthStartMs, parseISOToMs } = await import('../src/engine/dates');
+  const withIncome = () => {
+    const d = structuredClone(data);
+    d.settings.otherIncomes = [
+      { id: 'oi1', name: 'Side gig', amount: 95.5, rule: { type: 'one_time', anchor: '2026-11-18' } },
+      // Before December's first payday (Dec 11): the plan counts it with that paycheck.
+      { id: 'oi2', name: 'Refund', amount: 40, rule: { type: 'one_time', anchor: '2026-12-02' } },
+      { id: 'oi3', name: 'Tips', amount: 25, rule: { type: 'perpay' } },
+      // Saved without a date: counted nowhere, shown nowhere, and no date is made up for it.
+      { id: 'oi4', name: 'No date', amount: 60, rule: { type: 'one_time' } },
+    ];
+    return d;
+  };
+  const eng = new PlanEngine(withIncome(), { today: '2026-11-06', fixes: ALL_FIXES });
+  const incomeRows = (mk: '2026-11' | '2026-12') => timelineModel(eng, mk, 'month', 'activity')[0].days
+    .flatMap((d) => d.entries.filter((e) => e.kind === 'income').map((e) => [isoDate(e.ms), e.title, e.amount, e.detail]));
+
+  it('shows each one on the day it was received, with where it goes', () => {
+    expect(incomeRows('2026-11')).toEqual([
+      ['2026-11-13', 'Tips', 25, 'Added to Unassigned · with each paycheck'],
+      ['2026-11-18', 'Side gig', 95.5, 'Added to Unassigned'],
+      ['2026-11-27', 'Tips', 25, 'Added to Unassigned · with each paycheck'],
+    ]);
+    expect(incomeRows('2026-12')).toEqual([
+      ['2026-12-02', 'Refund', 40, 'Added to Unassigned · counted with your Dec 11 paycheck'],
+      ['2026-12-11', 'Tips', 25, 'Added to Unassigned · with each paycheck'],
+      ['2026-12-25', 'Tips', 25, 'Added to Unassigned · with each paycheck'],
+    ]);
+    // After the payday on the same day, and before its bills.
+    const nov13 = timelineEntriesForDay(eng, parseISOToMs('2026-11-13'));
+    expect(nov13.slice(0, 2).map((e) => e.kind)).toEqual(['payday', 'income']);
+  });
+
+  it("doesn't change the Bills account or Savings: every other entry and balance stays exactly the same", () => {
+    for (const mk of ['2026-11', '2026-12']) {
+      for (let ms = monthStartMs(mk); ms <= monthEndMs(mk); ms = addDaysMs(ms, 1)) {
+        const all = timelineEntriesForDay(eng, ms);
+        expect(all.filter((e) => e.kind !== 'income')).toEqual(entriesForDay(eng, ms));
+        // An income entry leaves the balances where the entry before it left them.
+        all.forEach((e, i) => {
+          if (e.kind !== 'income' || i === 0) return;
+          expect([e.billsAfter, e.savingsAfter]).toEqual([all[i - 1].billsAfter, all[i - 1].savingsAfter]);
+        });
+        if (all.length) expect(all[all.length - 1].billsAfter).toBe(rowAt(eng, ms)!.billsBalanceWorking);
+      }
+    }
+  });
+
+  it('counts each one once, in the Payday breakdown as before', () => {
+    const base = new PlanEngine(data, { today: '2026-11-06', fixes: ALL_FIXES });
+    const extra = (e: PlanEngine, iso: string) => paydayInfo(e, parseISOToMs(iso))!.sources.find((s) => s.label === 'Extra income')?.amount ?? 0;
+    // The Nov 18 income is in the pay period that starts Nov 13, beside that payday's tips.
+    expect(extra(eng, '2026-11-13')).toBe(120.5);
+    expect(extra(eng, '2026-11-27')).toBe(25);
+    expect(paydayInfo(eng, parseISOToMs('2026-11-13'))!.spending).toBeCloseTo(paydayInfo(base, parseISOToMs('2026-11-13'))!.spending + 25 + 95.5, 2);
+    expect(extra(eng, '2026-12-11')).toBe(65);
+    // The undated one isn't counted.
+    expect(eng.plan('2026-11').otherIncomeTotal).toBe(145.5);
+    // Home's Coming up is unchanged: income rows are only in the Timeline.
+    expect(homeModel(eng).comingUp.some((e) => e.kind === 'income')).toBe(false);
+  });
+});
