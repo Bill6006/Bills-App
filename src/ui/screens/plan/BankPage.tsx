@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { fmtMedium, fmtShort, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney } from '../../../engine/money';
 import { removeImport, reviewTxns, setRule } from '../../../engine/bank/importer';
@@ -12,13 +12,16 @@ import { Sheet } from '../../components/Sheet';
 import { Chip, Note } from '../../components/bits';
 import { openBankImport } from '../../sheets/BankImportSheet';
 import { openReview } from '../../sheets/ReviewSheet';
-import { IconFile } from '../../icons';
+import { IconClose, IconFile, IconSearch } from '../../icons';
 import { PlanHeader } from './common';
 import { AmountRulesCard, openAmountRule, ruleSummary, type KnownStore } from './AmountRules';
 import { validAmountRules } from '../../../engine/bank/amountRules';
 import { sameStore } from '../../../engine/bank/merchant';
 
 interface Store { key: string; name: string; count: number; top: string; topShare: number; rule?: MerchantRule }
+
+/** Lowercase letters and digits only, so "mcdonalds" finds "McDonald's" and "at t" finds "AT&T". */
+const plainText = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export function BankPage() {
   const data = useActive();
@@ -37,6 +40,18 @@ export function BankPage() {
   }, [data, today]);
   const known: KnownStore[] = stores.map((s) => ({ key: s.key, name: s.name }));
   const [showAll, setShowAll] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  // Matches part of the store's name or the budget it goes to (its "always" budget, or the one it's learned).
+  const q = plainText(query);
+  const shown = useMemo(() => {
+    if (!q) return stores;
+    const tight = q.replace(/ /g, '');
+    return stores.filter((s) => {
+      const budgets = [s.count ? displayName(data, s.top) : '', s.rule?.action === 'budget' && s.rule.extraId ? displayName(data, s.rule.extraId) : ''];
+      return [s.name, ...budgets].some((text) => { const t = plainText(text); return t.includes(q) || t.replace(/ /g, '').includes(tight); });
+    });
+  }, [stores, q, data]);
   const last = data.bank.lastImportAt;
   const lastCount = last ? data.bank.txns.filter((t) => t.importedAt === last).length : 0;
 
@@ -59,18 +74,30 @@ export function BankPage() {
       <AmountRulesCard stores={known} />
 
       <section className="card flush">
-        <div className="card-head pad"><span className="lbl">Stores it knows</span><span className="sub">{stores.length}</span></div>
-        {stores.length ? (
-          <div className="list">
-            {(showAll ? stores : stores.slice(0, 20)).map((s) => (
-              <button key={s.key} type="button" className="row no-lead" onClick={() => openStore(s, known)}>
-                <span className="main-col"><span className="title">{s.name}</span><span className="sub">{s.count ? `${displayName(data, s.top)} · ${Math.round(s.topShare * s.count)} of ${s.count} time${s.count === 1 ? '' : 's'}` : 'No purchases yet'}</span></span>
-                <span className="trail">{s.rule ? <Chip tone="brass">{s.rule.action === 'skip' ? 'Always skip' : s.rule.action === 'ask' ? 'Always ask' : `Always ${displayName(data, s.rule.extraId || '')}`}</Chip> : <span className="sub">Learning</span>}</span>
-              </button>
-            ))}
+        <div className="card-head pad"><span className="lbl">Stores it knows</span><span className="sub" aria-live="polite">{q ? `${shown.length} of ${stores.length}` : stores.length}</span></div>
+        {stores.length > 0 && (
+          <div className="store-search">
+            <label className="search compact">
+              <IconSearch />
+              <input ref={searchRef} className="input" type="search" placeholder="Search stores or budgets" value={query} aria-label="Search stores or budgets"
+                onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); } }} />
+              {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus(); }}><IconClose /></button>}
+            </label>
           </div>
-        ) : <p className="sub pad">Stores appear here once you've logged or imported purchases with a store name.</p>}
-        {stores.length > 20 && <button type="button" className="link-btn pad" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : `Show all ${stores.length}`}</button>}
+        )}
+        {!stores.length ? <p className="sub pad">Stores appear here once you've logged or imported purchases with a store name.</p>
+          : !shown.length ? <p className="sub pad">No matching stores</p>
+          : (
+            <div className="list">
+              {(showAll || q ? shown : shown.slice(0, 20)).map((s) => (
+                <button key={s.key} type="button" className="row no-lead" onClick={() => openStore(s, known)}>
+                  <span className="main-col"><span className="title">{s.name}</span><span className="sub">{s.count ? `${displayName(data, s.top)} · ${Math.round(s.topShare * s.count)} of ${s.count} time${s.count === 1 ? '' : 's'}` : 'No purchases yet'}</span></span>
+                  <span className="trail">{s.rule ? <Chip tone="brass">{s.rule.action === 'skip' ? 'Always skip' : s.rule.action === 'ask' ? 'Always ask' : `Always ${displayName(data, s.rule.extraId || '')}`}</Chip> : <span className="sub">Learning</span>}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        {!q && stores.length > 20 && <button type="button" className="link-btn pad" onClick={() => setShowAll((v) => !v)}>{showAll ? 'Show fewer' : `Show all ${stores.length}`}</button>}
       </section>
 
       {(data.bank.billLinks || []).length > 0 && (

@@ -126,6 +126,14 @@ button.legend-row:hover span:nth-child(2) { text-decoration: underline; text-dec
 .search { position: relative; display: block; }
 .search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); pointer-events: none; }
 .search .input { padding-left: 40px; }
+/* A smaller search field inside a card (Plan › Bank import › Stores it knows), with a clear button. */
+.store-search { padding: 2px 14px 10px; }
+.search.compact .input { height: 40px; border-radius: 12px; padding: 0 40px 0 36px; font-size: 14px; }
+.search.compact svg { left: 12px; width: 16px; height: 16px; }
+.search .input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; color: var(--muted); }
+.search-clear:hover { color: var(--text); background: var(--surface-3); }
+.search .search-clear svg { position: static; transform: none; width: 16px; height: 16px; color: currentColor; pointer-events: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .cp {
