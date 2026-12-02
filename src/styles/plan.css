@@ -250,6 +250,7 @@ details.bi-group[open] > .bi-head { border-bottom: 1px solid var(--line); }
 .ob-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .ob-actions .btn { flex: 1 1 auto; font-size: 15px; }
 .ob-details-btn svg { width: 16px; height: 16px; margin-right: -4px; }
+.ob-longterm { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .ob-pending { gap: 4px; }
 .ob-pending .ob-change { padding: 10px 0 0; }
 .ob-callout { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 15px; background: color-mix(in oklab, var(--bills) 8%, var(--surface-2)); border: 1px solid color-mix(in oklab, var(--bills) 22%, var(--line)); }

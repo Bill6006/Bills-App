@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   allowedDays, chooseOptions, describeDays, dueDayLabel, measure, MIN_GAIN, optimize, payPeriodBills, pendingSwitches, pinches,
-  recommendationData, reserveFunding, shortfall, switchCheck, totalWith, undoChange,
+  recommendationData, reserveFunding, shortfall, switchCheck, timingGain, totalWith, undoChange, worthChanging, type TimingGain,
   type Metrics, type OptItem, type Optimization, type PeriodBills, type Pinch, type PlannedChange, type Recommendation, type Relation, type SwitchCheck,
 } from '../../../engine/billOpt';
 import { fmtMedium, fmtMonthLong, fmtShort, isoDate } from '../../../engine/dates';
@@ -31,6 +31,8 @@ export interface OptView {
   recs: RecView[];
   periods: PeriodBills[];
   pinches: Pinch[];
+  /** On the 12-month view: what looking 24 months ahead would find (null when it finds nothing worth a change). */
+  longTerm: TimingGain | null;
 }
 
 export function computeView(data: AppData, today: string, months: number): OptView {
@@ -40,7 +42,8 @@ export function computeView(data: AppData, today: string, months: number): OptVi
     const after = recommendationData(data, rec);
     return { rec, after, metrics: measure(after, today, months), checks: rec.changes.map((c) => switchCheck(data, after, c, today, months)) };
   });
-  return { months, opt, current, recs, periods: payPeriodBills(data, today, 4), pinches: pinches(data, today, months) };
+  const ahead = months === 12 ? timingGain(data, today, 24) : null;
+  return { months, opt, current, recs, periods: payPeriodBills(data, today, 4), pinches: pinches(data, today, months), longTerm: ahead && worthChanging(ahead) ? ahead : null };
 }
 
 /** What a suggestion asks of you, as a title: "Move Car loan to the 2nd", "Keep $150 in the Bills account". */
@@ -150,13 +153,25 @@ function Results({ v, stale }: { v: OptView; stale: boolean }) {
 
 // ---------- the result ----------
 
+/** The first paycheck a suggestion helps, when it isn't the next one. */
+function startsLine(now: OptView['current'], after: OptView['current'], today: string): string | null {
+  const i = after.periods.findIndex((p, k) => p.unassigned - (now.periods[k]?.unassigned ?? p.unassigned) >= 0.5);
+  if (i <= 0) return null;
+  const ms = after.periods[i].ms;
+  const year = Number(today.slice(0, 4)), later = isoDate(ms) >= `${year + 1}${today.slice(4)}`;
+  return `Starts with your ${fmtMedium(ms)} paycheck${later ? ', after the first 12 months' : ''}`;
+}
+
 function ResultHero({ r, v }: { r: RecView; v: OptView }) {
+  const today = useStore((s) => s.today);
   const now = v.current, after = r.metrics;
+  const starts = startsLine(now, after, today);
   return (
     <section className="card ob-hero">
       <span className="ob-eyebrow">What you could gain</span>
       <GainHero now={now} after={after} months={v.months} />
       <BeforeAfterBars now={now} after={after} />
+      {starts && <Line tone="info">{starts}</Line>}
       {now.below !== after.below && <Line tone="ok">Paychecks under your Safety net: {now.below}{'\u00a0→\u00a0'}{after.below}</Line>}
       <p className="ob-note">Not new income: it's money you already have, reaching you at payday instead of being returned from Bills later.</p>
     </section>
@@ -183,6 +198,14 @@ function NoChangeHero({ v }: { v: OptView }) {
       ]} />
       <p className="ob-small">Projected over the next {v.months} months{cur.below ? `; ${plural(cur.below, 'paycheck')} under your Safety net` : ''}.</p>
       <Limits v={v} />
+      {v.longTerm && (
+        <div className="ob-longterm">
+          <Line tone="info">
+            Looking 24 months ahead: {v.longTerm.avg >= MIN_GAIN ? `about ${fmtMoney(v.longTerm.avg)}` : `up to ${fmtMoney(v.longTerm.max)}`} more a paycheck{v.longTerm.firstMs != null ? `, from ${fmtMonthLong(isoDate(v.longTerm.firstMs).slice(0, 7))}` : ''}.
+          </Line>
+          <button type="button" className="btn ghost" onClick={() => update((d) => { d.prefs.billOptMonths = 24; }, { real: true })}>See 24 months</button>
+        </div>
+      )}
     </section>
   );
 }

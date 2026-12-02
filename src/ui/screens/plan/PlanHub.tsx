@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { addDaysMs, addMonthsKey, fmtMedium, fmtMonthLong, fmtRange, fmtShort, parseISOToMs } from '../../../engine/dates';
+import { addDaysMs, fmtMedium, fmtMonthLong, fmtRange, fmtShort, isoDate, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { loanOutlook } from '../../../engine/loans';
 import type { ThemePref } from '../../../engine/types';
@@ -26,7 +26,7 @@ import { BankPage } from './BankPage';
 import { SyncPage } from './SyncPage';
 import { PayAccountsCard } from './PayAccounts';
 import { BillOptPage } from './BillOpt';
-import { MIN_GAIN, pinches, reserveStartMonth } from '../../../engine/billOpt';
+import { MIN_GAIN, reserveStartMonth, timingGain, worthChanging } from '../../../engine/billOpt';
 import { syncAvailable } from '../../../sync/config';
 import { syncedAgo, turnOff, useSync, type SyncView } from '../../../sync/sync';
 import { IconRefresh } from '../../icons';
@@ -50,9 +50,9 @@ export function Plan({ parts }: { parts: string[] }) {
   }
 }
 
-function Tile({ icon, tone, title, value, sub, to }: { icon: ReactNode; tone: string; title: string; value: ReactNode; sub?: ReactNode; to: string }) {
+function Tile({ icon, tone, title, value, sub, to, onOpen }: { icon: ReactNode; tone: string; title: string; value: ReactNode; sub?: ReactNode; to: string; onOpen?: () => void }) {
   return (
-    <button type="button" className="tile plan-tile" onClick={() => navigate(to)}>
+    <button type="button" className="tile plan-tile" onClick={() => { onOpen?.(); navigate(to); }}>
       <span className="tile-top"><span className={`icon-badge ${tone}`}>{icon}</span><IconChevronRight /></span>
       <span className="t">{title}</span>
       <span className="v">{value}</span>
@@ -83,18 +83,10 @@ function Hub() {
   // The biggest extra Bills move due dates cause in the next 12 months (from the plan already on screen).
   // What fixing due-date timing would hand back per paycheck over the next 12 months (from the plan already on screen):
   // on average and at most. Under Bill Optimization's threshold it's "No changes needed", as on that page.
-  const timing = useMemo(() => {
-    const list = pinches(data, today, 12, engine);
-    let total = 0, count = 0, max = 0;
-    for (let i = 0; i < 12; i++) {
-      const p = engine.plan(addMonthsKey(mk, i));
-      const ahead = p.paydays.filter((ms) => ms >= todayMs).length;
-      const pin = list.find((x) => x.mk === p.mk);
-      count += ahead;
-      if (pin && ahead) { total += pin.extra * ahead; max = Math.max(max, pin.extra); }
-    }
-    return { avg: count ? round2(total / count) : 0, max };
-  }, [data, today, engine, mk, todayMs]);
+  // Both timeframes, so a change that only starts paying off after 12 months isn't missed.
+  const timing = useMemo(() => ({ m12: timingGain(data, today, 12, engine), m24: timingGain(data, today, 24, engine) }), [data, today, engine]);
+  const longTermOnly = !worthChanging(timing.m12) && worthChanging(timing.m24);
+  const shown = longTermOnly ? timing.m24 : timing.m12;
 
   return (
     <div className="page page-narrow">
@@ -128,8 +120,9 @@ function Hub() {
         <Tile icon={<IconShield />} tone="w" title="Safety net" to="/plan/safety"
           value={`${fmtMoney(s.cushion)} cushion`} sub={s.pocket.minimumSurvival > 0 ? `Warn under ${fmtMoney(s.pocket.minimumSurvival)}` : 'No minimum set'} />
         <Tile icon={<IconCalendar />} tone="b" title="Bill Optimization" to="/plan/optimize"
-          value={timing.avg >= MIN_GAIN ? `About ${fmtMoney(timing.avg)} more a paycheck` : timing.max >= MIN_GAIN ? `Up to ${fmtMoney(timing.max)} more a paycheck` : 'No changes needed'}
-          sub={timing.avg >= MIN_GAIN || timing.max >= MIN_GAIN ? 'See what to change' : 'Your bills are spread well'} />
+          value={shown.avg >= MIN_GAIN ? `About ${fmtMoney(shown.avg)} more a paycheck` : shown.max >= MIN_GAIN ? `Up to ${fmtMoney(shown.max)} more a paycheck` : 'No changes needed'}
+          sub={longTermOnly ? `Long-term improvement available${shown.firstMs != null ? `, from ${fmtMonthLong(isoDate(shown.firstMs).slice(0, 7))}` : ''}` : worthChanging(shown) ? 'See what to change' : 'Your bills are spread well'}
+          onOpen={longTermOnly && data.prefs.billOptMonths !== 24 ? () => update((d) => { d.prefs.billOptMonths = 24; }, { real: true }) : undefined} />
         <Tile icon={<IconFile />} tone="p" title="Bank import" to="/plan/bank"
           value={data.bank.lastImportAt ? `Imported ${fmtShort(Date.parse(data.bank.lastImportAt))}` : 'Not set up'}
           sub={data.bank.txns.some((t) => t.status === 'review') ? `${data.bank.txns.filter((t) => t.status === 'review').length} to review` : 'Files purchases for you'} />

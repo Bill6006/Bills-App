@@ -5,8 +5,8 @@ import { upgradeData } from '../src/data/upgrade';
 import { addMonthsKey, isoDate, parseISOToMs } from '../src/engine/dates';
 import {
   allowedDays, applyChange, buildSearch, chooseOptions, comparePrimary, cycleStart, describeDays, measure, MIN_GAIN, optimize, optItems,
-  payPeriodBills, pendingSwitches, pinches, planChange, recommendationData, reserveFunding, reserveStartMonth, setAsideIn, shortfall, switchCheck, totalWith,
-  undoChange, withPlan,
+  payPeriodBills, pendingSwitches, pinches, planChange, recommendationData, reserveFunding, reserveStartMonth, setAsideIn, shortfall, switchCheck, timingGain, totalWith,
+  undoChange, withPlan, worthChanging,
 } from '../src/engine/billOpt';
 import { round2 } from '../src/engine/money';
 import { catchUpAutoPay, debtBillsForMonth, missedDueDates, nextDueFor, payoffSchedule } from '../src/engine/loans';
@@ -690,3 +690,42 @@ function paymentDatesFor(d: AppData, fromMk: string, toMk: string) {
   for (let mk = fromMk; mk <= toMk; mk = addMonthsKey(mk, 1)) for (const [ms, list] of e.core(mk).occ) for (const o of list) if (o.debtId === 'car') out.push(isoDate(ms));
   return out.sort();
 }
+
+describe('12 months and 24 months', () => {
+  /** No timing problem in the next 12 months (the car loan already moved to the 2nd); a big one-time bill on Feb 20, 2028. */
+  const later = () => {
+    const d = data();
+    const car = optItems(d, TODAY).find((i) => i.key === 'loan:car')!;
+    applyChange(d, planChange(d, car, 2, TODAY));
+    d.bills.push({ id: 'roof', name: 'Roof repair', amount: 2500, rule: { type: 'one_time', anchor: '2028-02-20' } });
+    d.settings.pay.paycheckCap = 4000;
+    return d;
+  };
+
+  it('finds an improvement that only starts after the first 12 months, and says when it starts', () => {
+    const d = later();
+    const g12 = timingGain(d, TODAY, 12), g24 = timingGain(d, TODAY, 24);
+    expect(worthChanging(g12)).toBe(false);
+    expect(g12).toMatchObject({ avg: 0, max: 0, firstMs: null });
+    expect(worthChanging(g24)).toBe(true);
+    expect(isoDate(g24.firstMs!)).toBe('2028-02-13');
+    // The optimizer agrees: nothing at 12 months, a recommendation at 24.
+    expect(chooseOptions(optimize(d, TODAY, 12).recommendations).primary).toBeNull();
+    const pick = chooseOptions(optimize(d, TODAY, 24).recommendations).primary!;
+    expect(pick).not.toBeNull();
+    const now = measure(d, TODAY, 24), after = measure(recommendationData(d, pick), TODAY, 24);
+    const first = after.periods.findIndex((p, i) => p.unassigned - now.periods[i].unassigned >= 0.5);
+    expect(isoDate(after.periods[first].ms)).toBe('2028-02-13');
+    // Its average over the 24 months is the tile's figure.
+    expect(round2(after.unassignedAvg - now.unassignedAvg)).toBeCloseTo(g24.avg, 0);
+  });
+
+  it('agrees with itself when both timeframes see the same thing', () => {
+    const d = data();
+    expect(worthChanging(timingGain(d, TODAY, 12))).toBe(true);
+    expect(isoDate(timingGain(d, TODAY, 12).firstMs!)).toBe('2026-12-13');
+    const none = later();
+    none.bills = none.bills.filter((b) => b.id !== 'roof');
+    expect(worthChanging(timingGain(none, TODAY, 12)) || worthChanging(timingGain(none, TODAY, 24))).toBe(false);
+  });
+});

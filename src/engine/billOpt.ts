@@ -1436,6 +1436,33 @@ export interface Pinch {
   top: Array<{ name: string; amount: number; id: string }>;
 }
 
+/**
+ * What due-date timing costs your paychecks over the next `months`: the average and the most per paycheck that a change
+ * (or a reserve) could hand back, and the first paycheck it would help (null when none).
+ */
+export interface TimingGain { avg: number; max: number; firstMs: number | null }
+
+export function timingGain(data: AppData, today: IsoDate, months: number, engine?: PlanEngine): TimingGain {
+  const e = engine ?? new PlanEngine(data, { today, fixes: ALL_FIXES });
+  const todayMs = parseISOToMs(today);
+  const list = pinches(data, today, months, e);
+  let total = 0, count = 0, max = 0, firstMs: number | null = null;
+  for (let i = 0; i < months; i++) {
+    const p = e.plan(addMonthsKey(today.slice(0, 7), i));
+    const ahead = p.paydays.filter((ms) => ms >= todayMs).sort((a, b) => a - b);
+    const pin = list.find((x) => x.mk === p.mk);
+    count += ahead.length;
+    if (!pin || !ahead.length) continue;
+    total += pin.extra * ahead.length;
+    max = Math.max(max, pin.extra);
+    if (firstMs == null && pin.extra >= 0.5) firstMs = ahead[0];
+  }
+  return { avg: count ? round2(total / count) : 0, max: round2(max), firstMs };
+}
+
+/** Whether a timing gain is worth a change: $10 a paycheck on average, or on one paycheck. */
+export const worthChanging = (g: TimingGain) => g.avg >= MIN_GAIN || g.max >= MIN_GAIN;
+
 /** Months in the next `months` where due dates push the Bills move above its even share. */
 export function pinches(data: AppData, today: IsoDate, months: number, engine?: PlanEngine): Pinch[] {
   const e = engine ?? new PlanEngine(data, { today, fixes: ALL_FIXES });
