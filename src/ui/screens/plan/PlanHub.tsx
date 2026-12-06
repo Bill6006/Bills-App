@@ -120,7 +120,8 @@ function Hub() {
         <Tile icon={<IconShield />} tone="w" title="Safety net" to="/plan/safety"
           value={`${fmtMoney(s.cushion)} cushion`} sub={s.pocket.minimumSurvival > 0 ? `Warn under ${fmtMoney(s.pocket.minimumSurvival)}` : 'No minimum set'} />
         <Tile icon={<IconCalendar />} tone="b" title="Bill Optimization" to="/plan/optimize"
-          value={shown.avg >= MIN_GAIN ? `About ${fmtMoney(shown.avg)} more a paycheck` : shown.max >= MIN_GAIN ? `Up to ${fmtMoney(shown.max)} more a paycheck` : 'No changes needed'}
+          value={shown.avg >= MIN_GAIN ? <span className="save-t">+{fmtMoney(shown.avg)} per paycheck</span>
+            : shown.max >= MIN_GAIN ? <span className="save-t">Up to +{fmtMoney(shown.max)} per paycheck</span> : 'No changes needed'}
           sub={longTermOnly ? `Long-term improvement available${shown.firstMs != null ? `, from ${fmtMonthLong(isoDate(shown.firstMs).slice(0, 7))}` : ''}` : worthChanging(shown) ? 'See what to change' : 'Your bills are spread well'}
           onOpen={longTermOnly && data.prefs.billOptMonths !== 24 ? () => update((d) => { d.prefs.billOptMonths = 24; }, { real: true }) : undefined} />
         <Tile icon={<IconFile />} tone="p" title="Bank import" to="/plan/bank"

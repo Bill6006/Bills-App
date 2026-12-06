@@ -201,7 +201,7 @@ function NoChangeHero({ v }: { v: OptView }) {
       {v.longTerm && (
         <div className="ob-longterm">
           <Line tone="info">
-            Looking 24 months ahead: {v.longTerm.avg >= MIN_GAIN ? `about ${fmtMoney(v.longTerm.avg)}` : `up to ${fmtMoney(v.longTerm.max)}`} more a paycheck{v.longTerm.firstMs != null ? `, from ${fmtMonthLong(isoDate(v.longTerm.firstMs).slice(0, 7))}` : ''}.
+            Looking 24 months ahead: <span className="save-t">{v.longTerm.avg >= MIN_GAIN ? `+${fmtMoney(v.longTerm.avg)}` : `up to +${fmtMoney(v.longTerm.max)}`} per paycheck</span>{v.longTerm.firstMs != null ? `, from ${fmtMonthLong(isoDate(v.longTerm.firstMs).slice(0, 7))}` : ''}.
           </Line>
           <button type="button" className="btn ghost" onClick={() => update((d) => { d.prefs.billOptMonths = 24; }, { real: true })}>See 24 months</button>
         </div>
