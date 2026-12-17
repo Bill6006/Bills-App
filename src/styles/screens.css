@@ -214,3 +214,6 @@ details.hidden-periods { display: block; }
 
 /* Import preview: purchases an amount rule filed, each with a budget picker. */
 .ruled-row .trail .select { max-width: 46vw; min-width: 120px; padding-top: 8px; padding-bottom: 8px; }
+
+/* Cloud sync: what each copy holds, inside the "choose which to keep" note. */
+.sync-compare { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; }

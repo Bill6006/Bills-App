@@ -43,11 +43,11 @@ While you edit a bill, a spending budget, extra income, a loan's payment, your m
 
 ## Autopay or manual
 
-Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. On Home, **Coming up** shows the gold **M** on Manual bills only, so the ones you pay yourself stand out. It's a label only: totals, the Bills transfer and due dates don't change.
+Each bill can be marked **Autopay** or **Manual** under Payment method when you add or edit it. The Bills list then shows a small green **A** or gold **M** under the amount (beside "×5 this month" when a bill has that line). Bills you haven't marked show nothing. On Home, **Coming up** shows the same tags as the Bills list: the payment account, a green **A** or a gold **M**, each whenever it's set, and nothing when neither is. It's a label only: totals, the Bills transfer and due dates don't change.
 
 ### Payment account
 
-Below Payment method, a bill can also be labeled with the account it's paid from: **Credit Card (CC)**, **Bills Account (BA)** or **Regma Checking (RC)** to start. It's optional, and tapping the selected account again clears it. The short form shows in muted text before the A or M, like **CC · A** (just **CC** or just **A** when only one is set). In Coming up, a Manual bill shows its account beside the M, like **RC · M**. Rename accounts, change their short forms (up to 4 characters), add or remove them in **Settings › Payment accounts**; removing one clears it from the bills that used it. Like the payment method, it's a label only, saved with your data, backups and cloud sync, and bill names are never changed.
+Below Payment method, a bill can also be labeled with the account it's paid from: **Credit Card (CC)**, **Bills Account (BA)** or **Regma Checking (RC)** to start. It's optional, and tapping the selected account again clears it. The short form shows in muted text before the A or M, like **CC · A** (just **CC** or just **A** when only one is set). Coming up on Home shows the same tags, like **RC · M**, **CC · A**, just **BA** or just **A**. Rename accounts, change their short forms (up to 4 characters), add or remove them in **Settings › Payment accounts**; removing one clears it from the bills that used it. Like the payment method, it's a label only, saved with your data, backups and cloud sync, and bill names are never changed.
 
 ## Variable bills
 

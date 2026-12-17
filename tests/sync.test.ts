@@ -200,6 +200,35 @@ describe('syncing two devices', () => {
     expect((await cloud.versions(phone.cfg!.vaultId, phone.cfg!.token)).map((v) => v.version)).toEqual([4, 3, 2, 1]);
   });
 
+  it('a wiped phone that imported an older backup asks before anything is replaced, and either choice is safe', async () => {
+    const cloud = new FakeCloud();
+    const phone = new Device(realData(), cloud);
+    await phone.setup();
+    const oldBackup = structuredClone(phone.data);
+    phone.edit(777); // newer changes reach the cloud
+    await phone.sync();
+    const newest = cloud.latest(phone.cfg!.vaultId)!;
+
+    // Storage cleared, sync settings gone, an older backup imported; then sync is turned on again (or reconnects
+    // with the saved password).
+    const wiped = new Device(oldBackup, cloud);
+    const out = await wiped.restore();
+    expect(out.kind).toBe('conflict');
+    expect(wiped.data.settings.cushion).not.toBe(777); // nothing replaced while asking
+    expect(cloud.latest(phone.cfg!.vaultId)).toBe(newest); // nothing uploaded over the newer copy
+
+    // Taking the cloud copy brings the newer data back.
+    expect(await wiped.sync('pull')).toMatchObject({ kind: 'synced', action: 'pull' });
+    expect(wiped.data.settings.cushion).toBe(777);
+
+    // Keeping the device's data instead keeps the newer copy under earlier versions.
+    const other = new Device(structuredClone(oldBackup), cloud);
+    expect((await other.restore()).kind).toBe('conflict');
+    expect(await other.sync('push')).toMatchObject({ action: 'push' });
+    const versions = await cloud.versions(phone.cfg!.vaultId, phone.cfg!.token);
+    expect(versions.some((v) => v.version === newest.version)).toBe(true);
+  });
+
   it('never uploads an empty or sample copy over real data', async () => {
     const cloud = new FakeCloud();
     const phone = new Device(realData(), cloud);

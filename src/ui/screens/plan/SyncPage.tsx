@@ -4,7 +4,8 @@ import { toast } from '../../../state/toast';
 import type { RemoteInfo } from '../../../sync/api';
 import { syncAvailable } from '../../../sync/config';
 import {
-  fmtWhen, keepThisDevice, listVersions, restoreVersion, syncedAgo, syncNow, takeCloudCopy, turnOff, turnOn, useSync, type SyncView,
+  compareCopies, fmtWhen, keepThisDevice, listVersions, restoreVersion, restoreWithSavedPassword, syncedAgo, syncNow, takeCloudCopy, turnOff, turnOn,
+  useSync, type CopySummary, type SyncView,
 } from '../../../sync/sync';
 import { Chip, Note } from '../../components/bits';
 import { Field, TextInput } from '../../components/controls';
@@ -39,6 +40,11 @@ export function SyncPage() {
               sent, so nobody else can read it. If you forget the password, the cloud copy can't be opened, so let Chrome
               save it when it asks.
             </p>
+          </section>
+          <section className="card">
+            <span className="lbl">Already have a cloud copy?</span>
+            <p className="sub body">If Chrome saved your sync password, reconnect in one tap. If this device has different data, you'll choose which to keep; nothing is overwritten on its own.</p>
+            <SavedPasswordButton onNone={() => setMode('restore')} />
           </section>
           <section className="card">
             <span className="lbl">{mode === 'setup' ? 'Turn on cloud sync' : 'Connect to your cloud copy'}</span>
@@ -99,6 +105,19 @@ export function SyncForm({ mode, onModeChange, onDone }: { mode: 'setup' | 'rest
   );
 }
 
+/** Reconnects with the password Chrome saved (Chrome asks which account when there's more than one). */
+function SavedPasswordButton({ onNone }: { onNone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const r = await restoreWithSavedPassword();
+    setBusy(false);
+    if (!r) { toast("Chrome hasn't saved a sync password here. Enter it below."); onNone(); return; }
+    if (!r.ok) toast(r.message);
+  };
+  return <button type="button" className="btn ghost block" disabled={busy} onClick={() => void go()}><IconRefresh />{busy ? 'Reconnecting…' : 'Reconnect with my saved password'}</button>;
+}
+
 export function openRestoreSheet() {
   openSheet((close) => (
     <Sheet title="Restore from the cloud" onClose={close}>
@@ -153,6 +172,7 @@ function SyncStatus({ v }: { v: SyncView }) {
           This device and your cloud copy (saved {saved}) both changed since they last matched. Using the cloud copy
           replaces this device's data (you can undo right after). Keeping this device's data makes it the newest cloud
           copy; the other one stays under Earlier versions.
+          <CopyCompare />
         </Note>
       )}
       {v.phase === 'hold' && (
@@ -178,6 +198,29 @@ function SyncStatus({ v }: { v: SyncView }) {
         <button type="button" className="btn danger" disabled={confirm.trim().toLowerCase() !== 'delete'} onClick={() => void off(true)}>Delete the cloud copy</button>
       </section>
     </>
+  );
+}
+
+const fmtDay = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+
+function copyLine(c: CopySummary): string {
+  const parts = [`${c.bills} bill${c.bills === 1 ? '' : 's'}`, `${c.loans} loan${c.loans === 1 ? '' : 's'}`, `${c.logs} spending log${c.logs === 1 ? '' : 's'}${c.lastLog ? `, newest ${fmtDay(c.lastLog)}` : ''}`];
+  return parts.join(' · ');
+}
+
+/** What each side holds, so the choice is clear (the cloud copy is downloaded to look, nothing changes). */
+function CopyCompare() {
+  const [c, setC] = useState<Awaited<ReturnType<typeof compareCopies>> | 'error' | null>(null);
+  useEffect(() => { compareCopies().then(setC).catch(() => setC('error')); }, []);
+  if (c === 'error') return null;
+  if (!c) return <p className="sub sync-compare">Checking what each copy holds…</p>;
+  const cloudNewer = (c.cloud.lastLog ?? '') > (c.device.lastLog ?? '') || (c.cloud.changedAt ?? '') > (c.device.changedAt ?? '');
+  return (
+    <div className="sync-compare">
+      <div><b>Cloud copy</b>, saved {fmtWhen(c.cloud.savedAt)}: {copyLine(c.cloud)}.</div>
+      <div><b>This device</b>{c.device.changedAt ? `, last changed ${fmtDay(c.device.changedAt)}` : ''}: {copyLine(c.device)}.</div>
+      {cloudNewer && <div className="strong">The cloud copy has newer changes.</div>}
+    </div>
   );
 }
 

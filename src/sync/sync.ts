@@ -11,7 +11,8 @@ import { httpApi, SyncError, type RemoteInfo } from './api';
 import { syncAvailable } from './config';
 import { rememberCredential, savedCredential, stopAutoRestore } from './credentials';
 import { SnapshotError } from './crypto';
-import { connect, isPlaceholder, readSnapshot, runSync, type SyncConfig, type SyncDeps, type SyncOutcome } from './engine';
+import { connect, readSnapshot, runSync, type SyncConfig, type SyncDeps, type SyncOutcome } from './engine';
+import type { AppData } from '../engine/types';
 
 export type SyncPhase = 'off' | 'idle' | 'working' | 'offline' | 'error' | 'conflict' | 'hold' | 'missing';
 
@@ -123,11 +124,40 @@ export async function startSync(): Promise<void> {
     cfg = saved;
     view({ phase: 'idle', name: saved.name, syncedAt: saved.syncedAt });
     await run();
-  } else if (isPlaceholder(useStore.getState().data)) {
-    // Chrome cleared the app's storage (or this is a new phone): if Chrome kept the sync password, restore on its own.
+  } else {
+    // Chrome cleared the app's storage (or this is a new phone): if Chrome kept the sync password, reconnect on its own.
+    // That's safe even when something is already on this device (an imported backup): a cloud copy that differs is
+    // never overwritten; you're asked which one to keep. Turning sync off stops this (see stopAutoRestore).
     const cred = await savedCredential('silent');
     if (cred) await turnOn(cred.name, cred.password, 'restore');
   }
+}
+
+/** What a copy of your data holds, to tell two copies apart before choosing one. */
+export interface CopySummary {
+  bills: number;
+  loans: number;
+  logs: number;
+  /** Date of the newest spending log. */
+  lastLog: string | null;
+  /** When the data was last changed. */
+  changedAt: string | null;
+}
+
+export function summarizeCopy(d: AppData): CopySummary {
+  return {
+    bills: d.bills.length, loans: d.debts.length, logs: d.spendEntries.length,
+    lastLog: d.spendEntries.reduce<string | null>((m, e) => (!m || e.date > m ? e.date : m), null),
+    changedAt: d.meta?.updatedAt || null,
+  };
+}
+
+/** Both sides of a choice: the cloud's latest copy (downloaded and unlocked, nothing changed) and this device's data. */
+export async function compareCopies(): Promise<{ cloud: CopySummary & { savedAt: number }; device: CopySummary } | null> {
+  if (!cfg) return null;
+  const { info, bytes } = await httpApi.download(cfg.vaultId, cfg.token);
+  const cloud = await readSnapshot(bytes, cfg, useStore.getState().today);
+  return { cloud: { ...summarizeCopy(cloud), savedAt: info.savedAt }, device: summarizeCopy(useStore.getState().data) };
 }
 
 function connectMessage(e: unknown, mode: 'setup' | 'restore'): string {
