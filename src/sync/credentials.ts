@@ -12,6 +12,9 @@ function ctor(): PasswordCredentialCtor | null {
   return (window as unknown as { PasswordCredential?: PasswordCredentialCtor }).PasswordCredential ?? null;
 }
 
+/** Whether this browser can hand a saved password to the app at all. */
+export const canReadSavedPasswords = (): boolean => !!ctor();
+
 /** Offers to save the sync name and password in the browser's password manager. */
 export async function rememberCredential(name: string, password: string): Promise<void> {
   const Ctor = ctor();

@@ -3,6 +3,7 @@ import { openSheet } from '../../../state/sheets';
 import { toast } from '../../../state/toast';
 import type { RemoteInfo } from '../../../sync/api';
 import { syncAvailable } from '../../../sync/config';
+import { canReadSavedPasswords } from '../../../sync/credentials';
 import {
   compareCopies, fmtWhen, keepThisDevice, listVersions, restoreVersion, restoreWithSavedPassword, syncedAgo, syncNow, takeCloudCopy, turnOff, turnOn,
   useSync, type CopySummary, type SyncView,
@@ -112,7 +113,15 @@ function SavedPasswordButton({ onNone }: { onNone: () => void }) {
     setBusy(true);
     const r = await restoreWithSavedPassword();
     setBusy(false);
-    if (!r) { toast("Chrome hasn't saved a sync password here. Enter it below."); onNone(); return; }
+    if (!r) {
+      toast(canReadSavedPasswords()
+        ? 'Chrome found no saved sync password. Tap Sync name below: if your phone saved it, it shows above the keyboard. Or look it up at passwords.google.com.'
+        : "This browser can't hand saved passwords to the app. Tap Sync name below: if your phone saved it, it shows above the keyboard.", { duration: 9000 });
+      onNone();
+      // Put the cursor in the sync name, so the phone's saved-password suggestion appears.
+      window.setTimeout(() => (document.querySelector('form input[autocomplete="username"]') as HTMLInputElement | null)?.focus(), 150);
+      return;
+    }
     if (!r.ok) toast(r.message);
   };
   return <button type="button" className="btn ghost block" disabled={busy} onClick={() => void go()}><IconRefresh />{busy ? 'Reconnecting…' : 'Reconnect with my saved password'}</button>;
