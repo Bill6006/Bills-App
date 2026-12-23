@@ -5,9 +5,10 @@ import type { RemoteInfo } from '../../../sync/api';
 import { syncAvailable } from '../../../sync/config';
 import { canReadSavedPasswords } from '../../../sync/credentials';
 import {
-  compareCopies, fmtWhen, keepThisDevice, listVersions, restoreVersion, restoreWithSavedPassword, syncedAgo, syncNow, takeCloudCopy, turnOff, turnOn,
+  compareCopies, connectWith, fmtWhen, keepThisDevice, listVersions, restoreVersion, restoreWithSavedPassword, syncedAgo, syncNow, takeCloudCopy, turnOff, turnOn,
   useSync, type CopySummary, type SyncView,
 } from '../../../sync/sync';
+import { useFoundConnection } from '../../../state/leftovers';
 import { Chip, Note } from '../../components/bits';
 import { Field, TextInput } from '../../components/controls';
 import { Sheet } from '../../components/Sheet';
@@ -28,7 +29,8 @@ export function SyncPage() {
   return (
     <div className="page page-narrow">
       <PlanHeader title="Cloud sync" />
-      {v.phase === 'off' ? (
+      {/* While it's connecting for the first time the form stays, so what was typed and any problem stay visible. */}
+      {v.phase === 'off' || (v.phase === 'working' && !v.name) ? (
         <>
           <section className="card">
             <span className="lbl">Keep a copy in the cloud</span>
@@ -42,6 +44,7 @@ export function SyncPage() {
               save it when it asks.
             </p>
           </section>
+          <FoundConnectionCard />
           <section className="card">
             <span className="lbl">Already have a cloud copy?</span>
             <p className="sub body">If Chrome saved your sync password, reconnect in one tap. If this device has different data, you'll choose which to keep; nothing is overwritten on its own.</p>
@@ -54,6 +57,26 @@ export function SyncPage() {
         </>
       ) : <SyncStatus v={v} />}
     </div>
+  );
+}
+
+/** This phone still has the connection an older version kept when the phone was full: no password needed. */
+function FoundConnectionCard() {
+  const found = useFoundConnection();
+  const [busy, setBusy] = useState(false);
+  if (!found) return null;
+  const go = async () => {
+    setBusy(true);
+    const r = await connectWith(found, 'ask');
+    setBusy(false);
+    if (!r.ok) toast(r.message, { duration: 7000 });
+  };
+  return (
+    <section className="card">
+      <span className="lbl">Your connection is still on this phone</span>
+      <p className="sub body">Sync name: <b>{found.name}</b>. You can reconnect without the password. If the cloud copy differs from what's here, you'll choose which to keep.</p>
+      <button type="button" className="btn block" disabled={busy} onClick={() => void go()}><IconRefresh />{busy ? 'Reconnecting…' : 'Reconnect'}</button>
+    </section>
   );
 }
 
@@ -210,9 +233,9 @@ function SyncStatus({ v }: { v: SyncView }) {
   );
 }
 
-const fmtDay = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+export const fmtDay = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
 
-function copyLine(c: CopySummary): string {
+export function copyLine(c: CopySummary): string {
   const parts = [`${c.bills} bill${c.bills === 1 ? '' : 's'}`, `${c.loans} loan${c.loans === 1 ? '' : 's'}`, `${c.logs} spending log${c.logs === 1 ? '' : 's'}${c.lastLog ? `, newest ${fmtDay(c.lastLog)}` : ''}`];
   return parts.join(' · ');
 }

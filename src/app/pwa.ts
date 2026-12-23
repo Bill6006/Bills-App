@@ -1,5 +1,9 @@
+import { create } from 'zustand';
 import { registerSW } from 'virtual:pwa-register';
 import { toast } from '../state/toast';
+
+/** Set once a new version has been downloaded; `refresh` switches to it. */
+export const useUpdate = create<{ refresh: (() => void) | null }>(() => ({ refresh: null }));
 
 /** Registers the service worker and offers a one-tap refresh when a new version has been deployed. */
 export function initPwa() {
@@ -7,10 +11,10 @@ export function initPwa() {
   const updateSW = registerSW({
     immediate: true,
     onNeedRefresh() {
-      toast('A new version of Bills Planner is ready.', {
-        duration: 0,
-        action: { label: 'Refresh', run: () => void updateSW(true) },
-      });
+      const refresh = () => void updateSW(true);
+      // The message can be closed; Home and Settings keep offering the update until it's done.
+      useUpdate.setState({ refresh });
+      toast('A new version of Bills Planner is ready.', { duration: 0, action: { label: 'Refresh', run: refresh } });
     },
     onOfflineReady() {
       toast('Saved for offline use.');

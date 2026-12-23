@@ -27,6 +27,9 @@ import { SyncPage } from './SyncPage';
 import { PayAccountsCard } from './PayAccounts';
 import { BillOptPage } from './BillOpt';
 import { MIN_GAIN, reserveStartMonth, timingGain, worthChanging } from '../../../engine/billOpt';
+import { useUpdate } from '../../../app/pwa';
+import { forgetLeftovers } from '../../../state/leftovers';
+import { LeftoverCard } from '../../sheets/LeftoverSheet';
 import { syncAvailable } from '../../../sync/config';
 import { syncedAgo, turnOff, useSync, type SyncView } from '../../../sync/sync';
 import { IconRefresh } from '../../icons';
@@ -235,6 +238,7 @@ function BackupPage() {
           <IconChevronRight />
         </button>
       )}
+      <LeftoverCard />
       <section className="card">
         <span className="lbl">Back up</span>
         <p className="sub body">{syncOn ? 'Cloud sync keeps a copy for you. A backup file is an extra copy you keep yourself, in Files, Google Drive or your email.' : 'Everything lives on this device only. A backup is one small file you can keep in Files, Google Drive or your email.'} {last ? `Last backup: ${fmtMedium(Date.parse(last))}.` : 'You have no backup yet.'}</p>
@@ -256,6 +260,7 @@ function SettingsPage() {
   const data = useActive();
   const whatIf = useStore((s) => s.whatIf);
   const today = useStore((s) => s.today);
+  const refresh = useUpdate((s) => s.refresh);
   const [confirm, setConfirm] = useState('');
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const syncOn = useSync((s) => s.phase !== 'off');
@@ -266,6 +271,7 @@ function SettingsPage() {
     if (saved === 'cancelled') { toast('Nothing was erased. Save the backup to continue.'); return; }
     // Erasing this device must not reach the cloud copy, and the app must not restore it right back.
     if (syncOn) await turnOff(false);
+    forgetLeftovers();
     replaceAll(makeDefaultData(today), 'Everything was erased.');
     setConfirm('');
     navigate('/');
@@ -273,6 +279,7 @@ function SettingsPage() {
   return (
     <div className="page page-narrow">
       <PlanHeader title="Settings" />
+      {refresh && <Note tone="info" action={<button type="button" className="btn sm" onClick={refresh}>Refresh</button>}>A new version of the app is ready.</Note>}
       <section className="card">
         <span className="lbl">Theme</span>
         <Segmented<ThemePref> label="Theme" value={data.prefs.theme} onChange={(v) => update((d) => { d.prefs.theme = v; }, { real: true })}
@@ -294,7 +301,7 @@ function SettingsPage() {
       </section>
       <section className="card">
         <span className="lbl">Storage</span>
-        <p className="sub body">{persisted ? 'Your browser has agreed to keep this app’s data until you remove it.' : 'Saved on this device. Install the app to your home screen and keep backups so nothing is lost if the browser clears its storage.'}</p>
+        <p className="sub body">{persisted ? 'Your browser has agreed to keep this app’s data until you remove it.' : 'Saved on this device, with two spare copies. Install the app to your home screen and keep backups so nothing is lost if the browser clears its storage.'}</p>
         {syncAvailable() && <p className="sub body">{syncOn ? 'Cloud sync is on, so your data comes back even if the browser clears it.' : <>Turn on <button type="button" className="link-btn" onClick={() => navigate('/plan/sync')}>cloud sync</button> so your data comes back even if the browser clears it.</>}</p>}
       </section>
       <section className="card danger-zone">

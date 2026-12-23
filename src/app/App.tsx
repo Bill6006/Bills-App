@@ -3,7 +3,9 @@ import { navigate, useRoute } from './router';
 import { Sidebar, TabBar } from './Shell';
 import { ToastHost } from '../ui/components/ToastHost';
 import { SheetHost } from '../ui/components/Sheet';
-import { discardWhatIf, hydrate, keepWhatIf, replaceAll, useActive, useStore } from '../state/store';
+import { discardWhatIf, hydrate, keepWhatIf, replaceAll, startAnyway, useActive, useStore } from '../state/store';
+import { checkLeftovers } from '../state/leftovers';
+import { ErrorBoundary } from '../ui/components/ErrorBoundary';
 import { isEmptyData, makeDefaultData } from '../data/defaults';
 import { Home } from '../ui/screens/Home';
 import { Timeline } from '../ui/screens/Timeline';
@@ -53,16 +55,32 @@ export function App() {
   const whatIf = useStore((s) => s.whatIf);
   const realData = useStore((s) => s.data);
   const today = useStore((s) => s.today);
+  const unreadable = useStore((s) => s.unreadable);
+  const saveFailing = useStore((s) => s.saveFailing);
   const data = useActive();
   const route = useRoute();
   useTheme(data.prefs.theme);
   useEffect(() => { void hydrate(); }, []);
-  useEffect(() => { if (hydrated) void startSync(); }, [hydrated]);
-  const banner = !hydrated ? null : whatIf ? 'whatif' : realData.meta.sample ? 'sample' : null;
+  useEffect(() => { if (hydrated && !unreadable) { void startSync().finally(checkLeftovers); } }, [hydrated, unreadable]);
+  const banner = !hydrated || unreadable ? null : saveFailing ? 'full' : whatIf ? 'whatif' : realData.meta.sample ? 'sample' : null;
   const bannerRef = useBannerHeight(banner);
 
   if (!hydrated) {
     return <div className="splash" aria-label="Loading"><span className="brand-mark big">B</span></div>;
+  }
+
+  if (unreadable) {
+    return (
+      <div className="page page-narrow crash">
+        <section className="card" role="alert">
+          <h1 className="page-title">Your data couldn't be opened</h1>
+          <p className="sub body">Chrome couldn't read this app's storage, often because the phone is full. Nothing has been changed or erased. Free up some space, then try again.</p>
+          <button type="button" className="btn block" onClick={() => window.location.reload()}>Try again</button>
+          <button type="button" className="btn ghost block" onClick={startAnyway}>Start without it</button>
+          <p className="sub">Starting without it lets you restore a backup or your cloud copy. That replaces what's stored here.</p>
+        </section>
+      </div>
+    );
   }
 
   const empty = isEmptyData(realData) && !realData.meta.importedFrom;
@@ -76,6 +94,11 @@ export function App() {
 
   return (
     <div className="shell">
+      {banner === 'full' && (
+        <div className="banner full" role="alert" ref={bannerRef}>
+          <div className="grow"><div>Changes may not be saved</div><div className="sub">Your phone is probably out of storage. Free up some space; the app keeps trying.</div></div>
+        </div>
+      )}
       {banner === 'whatif' && (
         <div className="banner whatif" role="status" ref={bannerRef}>
           <div className="grow"><div>What-if mode</div><div className="sub">Changes here aren't saved until you keep them.</div></div>
@@ -91,7 +114,7 @@ export function App() {
       )}
       <Sidebar active={route.tab} onAdd={openQuickAdd} />
       <main className={`main${banner ? ' has-banner' : ''}`} id="main" key={route.tab}>
-        {screen}
+        <ErrorBoundary key={route.path}>{screen}</ErrorBoundary>
       </main>
       <TabBar active={route.tab} onAdd={openQuickAdd} />
       <SheetHost />

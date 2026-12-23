@@ -1,4 +1,5 @@
 import { dismissToast, useToasts } from '../../state/toast';
+import { IconClose } from '../icons';
 
 export function ToastHost() {
   const toasts = useToasts((s) => s.toasts);
@@ -18,6 +19,7 @@ export function ToastHost() {
               {t.action.label}
             </button>
           )}
+          {t.duration === 0 && <button type="button" className="toast-close" aria-label="Close" onClick={() => dismissToast(t.id)}><IconClose /></button>}
         </div>
       ))}
     </div>

@@ -5,7 +5,8 @@
  * cloud copy on launch, on returning to the app and every few minutes, and catches up when the connection returns.
  */
 import { create } from 'zustand';
-import { replaceAll, useStore } from '../state/store';
+import { catchUp, replaceAll, useStore } from '../state/store';
+import { onOtherCopies, tellOtherCopies } from '../state/otherCopies';
 import { clearSyncConfig, loadSyncConfig, saveSyncConfig } from '../data/storage';
 import { httpApi, SyncError, type RemoteInfo } from './api';
 import { syncAvailable } from './config';
@@ -42,6 +43,25 @@ function isConfig(x: unknown): x is SyncConfig {
   const c = x as Partial<SyncConfig> | null;
   return !!c && typeof c.name === 'string' && typeof c.vaultId === 'string' && typeof c.token === 'string'
     && typeof c.encKey === 'string' && typeof c.macKey === 'string' && typeof c.version === 'number' && typeof c.mac === 'string';
+}
+
+/** Forgets what was last synced, so the next check compares this device with the cloud and asks when they differ. */
+const unverified = (c: SyncConfig): SyncConfig => ({ ...c, version: 0, mac: '' });
+
+/** Another open copy of the app may have synced since: its bookkeeping goes with the data this copy picked up. */
+async function refreshConfig() {
+  const { cfg: stored } = await loadSyncConfig();
+  if (cfg && isConfig(stored) && stored.vaultId === cfg.vaultId && stored.version > cfg.version) cfg = stored;
+}
+
+/** Another open copy of the app turned sync on or off. */
+function reloadConnection(): Promise<void> {
+  return enqueue(async () => {
+    const { cfg: stored } = await loadSyncConfig();
+    cfg = isConfig(stored) ? stored : null;
+    if (cfg) view({ phase: 'idle', name: cfg.name, syncedAt: cfg.syncedAt, message: '' });
+    else view({ phase: 'off', name: null, syncedAt: null, message: '', remote: null });
+  }).then(() => { if (cfg && document.visibilityState === 'visible') return run(); });
 }
 
 function deps(): SyncDeps {
@@ -90,6 +110,8 @@ function run(force?: 'pull' | 'push', label = 'Updated from your cloud copy.'): 
     pullLabel = label;
     view({ phase: 'working' });
     try {
+      await catchUp();
+      await refreshConfig();
       show(await runSync(cfg, deps(), force));
     } catch (e) {
       view(failure(e));
@@ -104,7 +126,8 @@ function schedule(delay = 3000) {
 }
 
 function listen() {
-  useStore.subscribe((s, prev) => { if (s.data !== prev.data || (prev.whatIf && !s.whatIf)) schedule(); });
+  useStore.subscribe((s, prev) => { if ((s.data !== prev.data && s.adopted === prev.adopted) || (prev.whatIf && !s.whatIf)) schedule(); });
+  onOtherCopies((m) => { if (m.type === 'sync') void reloadConnection(); });
   document.addEventListener('visibilitychange', () => {
     if (!cfg) return;
     if (document.visibilityState === 'hidden') { if (timer !== undefined) void run(); }
@@ -119,9 +142,10 @@ export async function startSync(): Promise<void> {
   if (started || !syncAvailable()) return;
   started = true;
   listen();
-  const saved = await loadSyncConfig();
+  const { cfg: saved, verify } = await loadSyncConfig();
   if (isConfig(saved)) {
-    cfg = saved;
+    cfg = verify ? unverified(saved) : saved;
+    if (verify) await saveSyncConfig(cfg);
     view({ phase: 'idle', name: saved.name, syncedAt: saved.syncedAt });
     await run();
   } else {
@@ -185,6 +209,7 @@ export function turnOn(name: string, password: string, mode: 'setup' | 'restore'
       const out = await connect(name, password, mode, deps());
       cfg = out.cfg;
       show(out);
+      tellOtherCopies({ type: 'sync' });
       void rememberCredential(name.trim(), password);
       return { ok: true } as const;
     } catch (e) {
@@ -198,6 +223,43 @@ export function turnOn(name: string, password: string, mode: 'setup' | 'restore'
 export async function restoreWithSavedPassword(): Promise<ActionResult | null> {
   const cred = await savedCredential('optional');
   return cred ? turnOn(cred.name, cred.password, 'restore') : null;
+}
+
+// ---------- a connection an older version left behind (see readLeftovers) ----------
+
+/** Usable, and not the one that's already on. */
+export const unusedConnection = (x: unknown): SyncConfig | null => (syncAvailable() && isConfig(x) && x.vaultId !== cfg?.vaultId ? x : null);
+
+/** Downloads and unlocks the cloud copy to see what's in it. Changes nothing, here or in the cloud. */
+export async function lookInCloud(c: SyncConfig): Promise<{ data: AppData; summary: CopySummary; savedAt: number }> {
+  const { info, bytes } = await httpApi.download(c.vaultId, c.token);
+  const data = await readSnapshot(bytes, c, useStore.getState().today);
+  return { data, summary: summarizeCopy(data), savedAt: info.savedAt };
+}
+
+/**
+ * Turns sync on with a connection found on this device, so no password is needed. It never assumes what was last
+ * synced: 'pull' takes the cloud copy, 'push' makes this device's data the newest version, and 'ask' compares the two
+ * and asks when they differ.
+ */
+export function connectWith(c: SyncConfig, how: 'pull' | 'push' | 'ask'): Promise<ActionResult> {
+  return enqueue(async () => {
+    const before = useSync.getState();
+    pullLabel = 'Restored from your cloud copy.';
+    view({ phase: 'working', message: '' });
+    try {
+      const next = unverified(c);
+      await httpApi.head(next.vaultId, next.token);
+      cfg = next;
+      await saveSyncConfig(next);
+      show(await runSync(next, deps(), how === 'ask' ? undefined : how));
+      tellOtherCopies({ type: 'sync' });
+      return { ok: true } as const;
+    } catch (e) {
+      if (cfg) view({ name: cfg.name, syncedAt: cfg.syncedAt, ...failure(e) }); else view(before);
+      return { ok: false, message: connectMessage(e, 'restore') } as const;
+    }
+  });
 }
 
 export const syncNow = () => run();
@@ -242,6 +304,7 @@ export function turnOff(deleteCloudCopy: boolean): Promise<ActionResult> {
     window.clearTimeout(timer);
     timer = undefined;
     await clearSyncConfig();
+    tellOtherCopies({ type: 'sync' });
     stopAutoRestore();
     view({ phase: 'off', name: null, syncedAt: null, message: '', remote: null });
     return { ok: true } as const;

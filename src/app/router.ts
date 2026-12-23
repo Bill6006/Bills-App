@@ -10,7 +10,8 @@ export interface Route {
 }
 
 function currentPath(): string {
-  const raw = decodeURIComponent(window.location.hash.replace(/^#/, ''));
+  let raw = window.location.hash.replace(/^#/, '');
+  try { raw = decodeURIComponent(raw); } catch { raw = '/'; /* a stray % in the address */ }
   if (!raw || raw === '/') return '/';
   return raw.startsWith('/') ? raw : `/${raw}`;
 }

@@ -5,7 +5,7 @@ A paycheck-first planner for bills, spending money, savings and loans, rebuilt f
 Every paycheck splits three ways: a fixed amount moves to your **Bills account**, a fixed amount moves to **Savings**, and the rest is **yours to spend**. The app works out those amounts so the Bills account never drops below your cushion and always carries enough into next month. It's a guide: it shows what each account *should* have today, and you keep your bank in line with it. You don't enter your real balances.
 
 - **Installable PWA.** Add it to your home screen; it works offline and updates itself.
-- **Private.** Everything is stored on your device (IndexedDB). Optional **cloud sync** keeps an end-to-end encrypted copy on a small Cloudflare Worker, which only ever sees scrambled bytes. No accounts with anyone, no tracking. This repository contains only app code, never anyone's data.
+- **Private.** Everything is stored on your device, with two spare copies in case Chrome loses one (a phone that ran out of space can make it throw the main one away). A banner warns you when changes can't be saved, and several open copies of the app stay in step instead of overwriting each other. Optional **cloud sync** keeps an end-to-end encrypted copy on a small Cloudflare Worker, which only ever sees scrambled bytes. No accounts with anyone, no tracking. This repository contains only app code, never anyone's data.
 - **Same math as v117.** The calculation engine in `src/engine` is a tested port of v117's formulas, with a short list of deliberate bug fixes.
 
 ## What's where

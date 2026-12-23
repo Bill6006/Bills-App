@@ -9,6 +9,7 @@ import { syncAvailable } from '../../sync/config';
 import { restoreWithSavedPassword, useSync } from '../../sync/sync';
 import { toast } from '../../state/toast';
 import { openRestoreSheet } from './plan/SyncPage';
+import { LeftoverNote } from '../sheets/LeftoverSheet';
 
 export function Welcome() {
   const today = useStore((s) => s.today);
@@ -23,7 +24,7 @@ export function Welcome() {
     const { data } = importV117(sample, today, { fileName: 'sample' });
     data.meta.sample = true;
     data.meta.importedFrom = undefined;
-    replaceAll(data, 'Sample data loaded. Clear it any time from Plan.');
+    replaceAll(data, 'Sample data loaded. Clear it any time with the button at the top.');
   };
   return (
     <div className="page page-narrow welcome">
@@ -34,6 +35,7 @@ export function Welcome() {
         <p className="welcome-lede">Tell it your paycheck and bills once. On every payday it shows what to move to Bills, what to save, and what's yours to spend, and today what each account should have.</p>
       </section>
 
+      <LeftoverNote />
       <div className="welcome-actions">
         {syncAvailable() && (
           <button type="button" className="card tap welcome-option primary" disabled={restoring} onClick={() => void restoreFromCloud()}>

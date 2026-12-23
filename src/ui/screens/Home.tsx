@@ -14,6 +14,9 @@ import { openEntry } from '../sheets/EntrySheet';
 import { movePaydayTo, openMovePayday } from '../sheets/MovePaydaySheet';
 import { IconCheck, IconChevronRight, IconSliders } from '../icons';
 import { syncAttention, syncProtects, useSync } from '../../sync/sync';
+import { useUpdate } from '../../app/pwa';
+import { useToasts } from '../../state/toast';
+import { LeftoverNote } from '../sheets/LeftoverSheet';
 
 function greeting() {
   const h = new Date().getHours();
@@ -47,6 +50,10 @@ export function Home() {
     ...m.alerts.filter((a) => !(a.id === 'backup' && syncProtects(sync))),
   ];
 
+  // The update message can be closed; from then on it waits here.
+  const refresh = useUpdate((s) => s.refresh);
+  const updateToast = useToasts((s) => s.toasts.some((t) => t.duration === 0));
+
   return (
     <div className="page home">
       <header className="page-head">
@@ -58,6 +65,8 @@ export function Home() {
           <button type="button" className="icon-btn" aria-label="Settings" onClick={() => navigate('/plan/settings')}><IconSliders /></button>
         </div>
       </header>
+
+      <LeftoverNote />
 
       <div className="home-grid">
         <div className="home-col">
@@ -97,6 +106,7 @@ export function Home() {
         </div>
 
         <div className="home-col">
+          {refresh && !updateToast && <Note tone="info" action={<button type="button" className="btn sm" onClick={refresh}>Refresh</button>}>A new version of the app is ready.</Note>}
           {alerts.length > 0 && (
             <div className="stack">
               {alerts.map((a) => (

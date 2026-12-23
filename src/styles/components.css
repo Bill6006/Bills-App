@@ -452,3 +452,11 @@ button.row:active { background: var(--surface-2); }
 /* A sheet footer with two full-width buttons, one above the other. */
 .sheet-foot .foot-col { display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .sheet-foot .foot-col .btn { width: 100%; flex: 0 0 auto; }
+
+/* Saving is failing (a full phone): louder than the other banners. */
+.banner.full { background: color-mix(in oklab, var(--bad) 24%, var(--bg)); border-bottom-color: color-mix(in oklab, var(--bad) 48%, transparent); }
+.toast .toast-close { padding: 0; width: 32px; height: 32px; display: grid; place-items: center; color: inherit; opacity: .75; }
+.toast .toast-close svg { width: 16px; height: 16px; }
+.crash { padding: calc(var(--safe-t) + 24px) 16px 24px; }
+.crash .card, .copy-choice { display: grid; gap: 10px; }
+.copy-choice .btn { justify-self: start; }
