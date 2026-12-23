@@ -30,11 +30,11 @@ import {
 } from './dates';
 import { clampInt, round2 } from './money';
 import { debtBillsForMonth, nextDueFor, nextUnpaidDue, payoffSchedule, scheduledAmount, validDueChange } from './loans';
-import { PlanEngine, reserveFor, transferMath, type MonthPlan } from './plan';
+import { keptMoveFor, PlanEngine, reserveFor, transferMath, type MonthPlan } from './plan';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex } from './pocket';
 import { currentPause } from './pause';
 import { getPaydaysForMonth, occurrencesForMonth, validDateChange, type OccMap } from './schedule';
-import { ALL_FIXES, type AppData, type Debt, type DueFlex, type RecurringItem, type Settings } from './types';
+import { ALL_FIXES, type AppData, type Debt, type DueFlex, type PastMove, type RecurringItem, type Settings } from './types';
 
 /** A change can start with a payment at least this many days away (time to ask the company). */
 export const LEAD_DAYS = 7;
@@ -230,6 +230,8 @@ export function applyChange(d: AppData, c: Pick<DueDateChange, 'kind' | 'id' | '
     if (!b || b.rule?.type !== 'monthly_dom') return false;
     const was = { ...b.rule };
     if (b.amountType === 'variable') remapOverrides(b, clampInt(was.dom ?? 1, 1, 31), c);
+    // An amount that starts with the payment that moves earlier starts on its new day.
+    if (b.was) b.was = b.was.map((p) => (p.before > c.to && p.before <= c.from ? { ...p, before: c.to } : p));
     b.dateChange = { was, from: c.from, to: c.to };
     b.rule = { type: 'monthly_dom', dom: clampInt(c.toDay, 1, 31) };
     return true;
@@ -391,6 +393,8 @@ interface Frame {
   maxBills: number;
   cushion: number;
   reserve: number;
+  /** The month's Bills move is a fact: an amount changed after its first payday. */
+  kept?: PastMove;
   pays: Pay[];
 }
 
@@ -585,6 +589,7 @@ export function buildSearch(data: AppData, today: IsoDate, months: number, items
       mk, start, base, isPay, seg, N: sorted.length,
       firstPay: sorted.length ? Math.round((sorted[0] - start) / DAY_MS) : len,
       maxBills: plan.maxBillsPerPaycheck, cushion: Number(s.cushion || 0), reserve: reserveFor(s, mk),
+      kept: keptMoveFor(s, mk, sorted.length),
       pays: sorted.map((ms, j) => ({
         ms, cap: capForPayIndex(plan, j, s), savings: savingsForPayIndex(plan, j),
         planned: round2(Number(plan.pocketSpentByPayIndex[j] || 0)), counted: f >= 1 && f <= months && ms >= todayMs,
@@ -761,9 +766,9 @@ export function buildSearch(data: AppData, today: IsoDate, months: number, items
       const fr = frames[f];
       // Same carry as the plan: a reserve starting next month is set aside on its 1st, not by this month's paychecks.
       const carry = res[f] === res[f + 1] ? AS2[f + 1] : round2(AS2[f + 1] - res[f + 1] + res[f]);
-      const tm = transferMath({ dayBills: work[f], isPay: fr.isPay, N: fr.N, AS2: AS2[f], TargetCarry: carry, TB1: TB1[f], cushion: fr.cushion, maxBills: fr.maxBills });
+      const tm = transferMath({ dayBills: work[f], isPay: fr.isPay, N: fr.N, AS2: AS2[f], TargetCarry: carry, TB1: TB1[f], cushion: fr.cushion, maxBills: fr.maxBills, kept: fr.kept });
       X[f] = tm.billsPerPaycheck;
-      nominal[f] = tm.nominal;
+      nominal[f] = fr.kept ? tm.billsPerPaycheck : tm.nominal;
       seed[f] = round2(round2(AS2[f]) + tm.extraFunding);
       endW[f] = round2(seed[f] + tm.billsPerPaycheck * fr.N - TB1[f]);
     }

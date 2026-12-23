@@ -4,6 +4,7 @@
  * Used for live previews while you edit a bill, a budget, savings, a paycheck or a loan.
  */
 import { isoDate, type IsoDate } from '../engine/dates';
+import { amountOn, savingsGoalFor } from '../engine/amounts';
 import { round2 } from '../engine/money';
 import { PlanEngine } from '../engine/plan';
 import { nextPeriod, periodForDate, snapshotForRange } from '../engine/spending';
@@ -51,12 +52,13 @@ export function unassignedImpact(before: AppData, after: AppData, today: IsoDate
   if (worst && shortBy > 0) {
     // Savings are split across the month's paydays, so each dollar a paycheck is that many dollars a month.
     const n = Math.max(1, getPaydaysForMonth(isoDate(worst.startMs).slice(0, 7), after.settings).length);
-    const goal = Number(after.settings.savings?.monthlyGoal || 0);
+    const start = isoDate(worst.startMs);
+    const goal = savingsGoalFor(after.settings, start.slice(0, 7));
     const needMonthly = round2(shortBy * n);
     if (!opts.skipSavings && goal > 0) suggestions.push({ label: 'Savings', amount: Math.min(goal, needMonthly), per: 'month', covers: goal >= needMonthly });
-    const perPay = after.extras.filter((x: RecurringItem) => x.rule?.type === 'perpay' && x.id !== opts.skipBudgetId && Number(x.amount) > 0);
-    for (const x of perPay.sort((a, b) => Number(b.amount) - Number(a.amount))) {
-      suggestions.push({ label: x.name || 'Budget', amount: Math.min(Number(x.amount), shortBy), per: 'paycheck', covers: Number(x.amount) >= shortBy });
+    const perPay = after.extras.filter((x: RecurringItem) => x.rule?.type === 'perpay' && x.id !== opts.skipBudgetId).map((x) => ({ name: x.name, amount: amountOn(x, start) })).filter((x) => x.amount > 0);
+    for (const x of perPay.sort((a, b) => b.amount - a.amount)) {
+      suggestions.push({ label: x.name || 'Budget', amount: Math.min(x.amount, shortBy), per: 'paycheck', covers: x.amount >= shortBy });
     }
   }
   return { rows, changed, shortBy, worst, suggestions };

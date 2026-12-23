@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { fmtDow, fmtShort, isoDate } from '../../engine/dates';
 import { fmtMoney, round2 } from '../../engine/money';
+import { amountOn } from '../../engine/amounts';
 import { occurrenceAmount, setOccurrenceAmount } from '../../engine/variableBills';
 import { unassignedImpact } from '../../state/impact';
 import { openSheet } from '../../state/sheets';
@@ -20,7 +21,8 @@ function BillAmountSheet({ billId, ms, onClose }: { billId: string; ms: number; 
   const bill = data.bills.find((b) => b.id === billId);
   const iso = isoDate(ms);
   const own = bill ? occurrenceAmount(bill, iso) : undefined;
-  const current = own ?? Number(bill?.amount ?? 0);
+  const usual = bill ? amountOn(bill, iso) : 0;
+  const current = own ?? usual;
   const [amount, setAmount] = useState<number>(current);
   const ok = Number.isFinite(amount) && amount >= 0;
   const changed = ok && Math.abs(round2(amount) - current) >= 0.005;
@@ -43,17 +45,17 @@ function BillAmountSheet({ billId, ms, onClose }: { billId: string; ms: number; 
     onClose();
   };
   const backToUsual = () => {
-    update((d) => apply(d, null), { undo: `${bill.name} on ${fmtShort(ms)} is back to ${fmtMoney(bill.amount)}` });
+    update((d) => apply(d, null), { undo: `${bill.name} on ${fmtShort(ms)} is back to ${fmtMoney(usual)}` });
     onClose();
   };
   return (
     <Sheet title={`Update ${bill.name}`} eyebrow={`Due ${fmtDow(ms)}`} onClose={onClose}
       footer={<>
-        {own != null && <button type="button" className="btn ghost" onClick={backToUsual}>Use {fmtMoney(bill.amount)}</button>}
+        {own != null && <button type="button" className="btn ghost" onClick={backToUsual}>Use {fmtMoney(usual)}</button>}
         <button type="button" className="btn" disabled={!changed} onClick={save}>{!changed && own != null ? 'Saved' : 'Save'}</button>
       </>}>
       <Field label={`Amount due ${fmtShort(ms)}`}
-        hint={`${own != null ? `Set to ${fmtMoney(own)} for this due date; usually` : 'Usually'} ${fmtMoney(bill.amount)}. Only this due date changes; the others and the bill's usual amount stay.`}>
+        hint={`${own != null ? `Set to ${fmtMoney(own)} for this due date; usually` : 'Usually'} ${fmtMoney(usual)}. Only this due date changes; the others and the bill's usual amount stay.`}>
         {(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} autoFocus />}
       </Field>
       {!ok && <p className="sub danger-t">Enter an amount of $0 or more.</p>}

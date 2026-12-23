@@ -108,11 +108,11 @@ export function BillsPage({ sub }: { sub?: string }) {
   const list = sortBills(data.bills, data, mode, firstDate);
   const nextOf = (it: RecurringItem) => nextOccurrences(it, data.settings, today, 1)[0];
 
-  const save = (item: RecurringItem) => update((d) => {
+  const save = (item: RecurringItem, past?: 'keep' | 'correct') => update((d) => {
     const isNew = !d.bills.some((b) => b.id === item.id);
     d.bills = upsert(d.bills, item);
     if (isNew) d.order.bills = [...d.order.bills.filter((id) => id !== item.id), item.id];
-  }, { undo: data.bills.some((b) => b.id === item.id) ? 'Bill saved' : 'Bill added' });
+  }, { undo: data.bills.some((b) => b.id === item.id) ? 'Bill saved' : 'Bill added', past });
   const remove = (item: RecurringItem) => update((d) => {
     d.bills = d.bills.filter((b) => b.id !== item.id);
     d.order.bills = d.order.bills.filter((id) => id !== item.id);
@@ -155,7 +155,7 @@ export function BillsPage({ sub }: { sub?: string }) {
               <div key={p.bill.id} className="row no-lead price-row">
                 <span className="main-col"><span className="title">{p.bill.name}</span><span className="sub">Charged {fmtMoney(p.charged)} on {fmtShort(parseISOToMs(p.date))}. Your plan has {fmtMoney(p.planned)}.</span></span>
                 <span className="btn-row wrap">
-                  <button type="button" className="btn sm" onClick={() => update((d) => acceptPrice(d, p.bill.id, p.charged, true), { undo: `${p.bill.name} is now ${fmtMoney(p.charged)}` })}>Change to {fmtMoney(p.charged)}</button>
+                  <button type="button" className="btn sm" onClick={() => update((d) => acceptPrice(d, p.bill.id, p.charged, true, today), { undo: `${p.bill.name} is now ${fmtMoney(p.charged)}. Payments before the change stay as they were.`, past: 'keep' })}>Change to {fmtMoney(p.charged)}</button>
                   <button type="button" className="btn ghost sm" onClick={() => update((d) => acceptPrice(d, p.bill.id, p.charged, false), { undo: `${p.bill.name} stays ${fmtMoney(p.planned)}` })}>Keep {fmtMoney(p.planned)}</button>
                 </span>
               </div>
@@ -216,13 +216,13 @@ export function BudgetsPage({ sub }: { sub?: string }) {
   const cur = currentPeriod(engine, today);
   const pay = cur.startPayday;
 
-  const save = (item: RecurringItem) => update((d) => {
+  const save = (item: RecurringItem, past?: 'keep' | 'correct') => update((d) => {
     const isNew = !d.extras.some((b) => b.id === item.id);
     // A new every-payday budget starts with the current pay period, so past periods keep the budgets they had.
     if (isNew && !item._extraMonth && item.rule.type === 'perpay') item = { ...item, _extraMonth: cur.period.startIso.slice(0, 7) };
     d.extras = upsert(d.extras, item);
     if (isNew) d.order.extras = [...d.order.extras.filter((id) => id !== item.id), item.id];
-  }, { undo: data.extras.some((b) => b.id === item.id) ? 'Budget saved' : 'Budget added' });
+  }, { undo: data.extras.some((b) => b.id === item.id) ? 'Budget saved' : 'Budget added', past });
   const remove = (item: RecurringItem) => update((d) => {
     d.extras = d.extras.filter((b) => b.id !== item.id);
     d.order.extras = d.order.extras.filter((id) => id !== item.id);

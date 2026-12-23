@@ -339,7 +339,9 @@ export function alertsFor(engine: PlanEngine): Alert[] {
     if (plan.extraFunding > 0.009) {
       out.push({
         id: `fund-${mk}`, tone: 'bad',
-        text: `${monthName(mk)} needs ${fmtMoney(plan.extraFunding)} more in the Bills account at the start of the month than your paychecks can move in time. Add it by ${fmtShort(plan.monthStart)}.`,
+        text: plan.keptMove
+          ? `Your bills changed after ${monthName(mk)}'s first payday. Add ${fmtMoney(plan.extraFunding)} to the Bills account now so it stays above your cushion.`
+          : `${monthName(mk)} needs ${fmtMoney(plan.extraFunding)} more in the Bills account at the start of the month than your paychecks can move in time. ${plan.monthStart < todayMs ? 'Add it now.' : `Add it by ${fmtShort(plan.monthStart)}.`}`,
         action: { label: 'Why?', to: `/timeline/${mk}` },
       });
     }

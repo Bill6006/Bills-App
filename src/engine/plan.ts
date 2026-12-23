@@ -11,8 +11,9 @@ import {
   getPayCapInfoForMonth, getPaydaysForMonth, nextPaydayAfterMs, occurrencesForMonth, occurrencesForRange,
   type Occ, type OccMap,
 } from './schedule';
+import { savingsGoalFor } from './amounts';
 import { debtBillsForMonth, type PayoffSchedule } from './loans';
-import type { AppData, EngineOptions, RecurringItem, Settings } from './types';
+import type { AppData, EngineOptions, PastMove, RecurringItem, Settings } from './types';
 
 export interface PlanRow {
   ms: number;
@@ -58,6 +59,8 @@ export interface MonthPlan {
   minBillsPerPaycheckForCushion: number;
   maxBillsPerPaycheck: number;
   extraFunding: number;
+  /** The Bills move is the one from before an amount changed (see PastMove), not worked out again. */
+  keptMove: boolean;
   /** v117 value: goal ÷ paydays, to the cent. */
   savingsPerPaycheck: number;
   /** Per-payday savings move (equals savingsPerPaycheck unless the cents fix gives the last payday the remainder). */
@@ -106,6 +109,8 @@ export interface TransferInput {
   cushion: number;
   /** The most one payday can send to Bills: the smallest paycheck minus the Savings move. */
   maxBills: number;
+  /** What the month's paydays moved before an amount changed: used as is, however the bills look now. */
+  kept?: Pick<PastMove, 'bills' | 'extra'>;
 }
 
 export interface TransferMath {
@@ -122,7 +127,7 @@ export interface TransferMath {
 
 /** v117's per-month transfer math (the heart of computeAS2ForMonth), shared by the plan and Bill Optimization. */
 export function transferMath(x: TransferInput): TransferMath {
-  const { dayBills, isPay, N, TargetCarry, TB1, cushion, maxBills } = x;
+  const { dayBills, isPay, N, TargetCarry, TB1, cushion, maxBills, kept } = x;
   const seed = round2(x.AS2);
   const b0 = round2(seed - cushion);
   const nominal = N > 0 ? ceil2(Math.max(0, TargetCarry + TB1 - seed) / N) : 0;
@@ -140,7 +145,7 @@ export function transferMath(x: TransferInput): TransferMath {
     minForCushion = ceil2(Math.max(0, maxReq));
   }
   const desired = Math.max(nominal, minForCushion);
-  const billsPerPaycheck = Math.min(desired, maxBills);
+  const billsPerPaycheck = kept ? kept.bills : Math.min(desired, maxBills);
   let extraFunding = 0;
   if (N > 0) {
     let D = 0, W = 0, maxNeed = 0;
@@ -151,7 +156,8 @@ export function transferMath(x: TransferInput): TransferMath {
       if (need > maxNeed) maxNeed = need;
     }
     const endWithoutExtra = round2(seed + billsPerPaycheck * N - TB1);
-    extraFunding = ceil2(Math.max(Math.max(0, maxNeed), Math.max(0, TargetCarry - endWithoutExtra)));
+    // A kept month only needs more when it would dip under the cushion; the rest is made up on the 1st of the next.
+    extraFunding = ceil2(Math.max(Math.max(0, maxNeed), kept ? kept.extra || 0 : Math.max(0, TargetCarry - endWithoutExtra)));
   } else {
     extraFunding = ceil2(Math.max(0, TargetCarry - round2(seed - TB1)));
   }
@@ -166,6 +172,11 @@ export function reserveFor(s: Pick<Settings, 'reserve'>, mk: MonthKey): number {
   const r = s.reserve;
   if (!r || !(Number(r.amount) > 0) || typeof r.from !== 'string' || mk < r.from) return 0;
   return round2(Number(r.amount));
+}
+
+/** A month's kept Bills move, if it has one that still fits its paydays. */
+export function keptMoveFor(s: Pick<Settings, 'pastMoves'>, mk: MonthKey, paydays: number): PastMove | undefined {
+  return paydays > 0 && Array.isArray(s.pastMoves) ? s.pastMoves.find((m) => m.month === mk && m.paydays === paydays) : undefined;
 }
 
 export class PlanEngine {
@@ -208,7 +219,8 @@ export class PlanEngine {
   projectedSavingsAtMonthStart(mk: MonthKey, goalOverride?: number): number {
     const s = this.settings;
     if (!mk) return 0;
-    const goal = Number(goalOverride != null && Number.isFinite(Number(goalOverride)) ? goalOverride : s.savings?.monthlyGoal || 0);
+    const fixed = goalOverride != null && Number.isFinite(Number(goalOverride)) ? Number(goalOverride) : null;
+    const goalIn = (m: MonthKey) => fixed ?? savingsGoalFor(s, m);
     const trueMonth = String(s.trueSavingsMonth || '').trim() || mk;
     const trueBal = Number(s.baseSavingsBalance || 0);
     const a = monthIndex(mk), b = monthIndex(trueMonth);
@@ -217,13 +229,13 @@ export class PlanEngine {
       // Same withdrawals the ledger uses (recurring ones counted every time they occur).
       let bal = trueBal;
       if (a >= b) {
-        for (let i = b; i < a; i++) bal += goal - this.eventsTotal(monthKeyFromIndex(i));
+        for (let i = b; i < a; i++) bal += goalIn(monthKeyFromIndex(i)) - this.eventsTotal(monthKeyFromIndex(i));
       } else {
-        for (let i = a; i < b; i++) bal -= goal - this.eventsTotal(monthKeyFromIndex(i));
+        for (let i = a; i < b; i++) bal -= goalIn(monthKeyFromIndex(i)) - this.eventsTotal(monthKeyFromIndex(i));
       }
       return round2(bal);
     }
-    let base = round2(trueBal + (a - b) * goal);
+    let base = round2(trueBal + (a - b) * goalIn(mk));
     let evSum = 0;
     for (const x of this.data.events || []) {
       if (!x) continue;
@@ -290,7 +302,7 @@ export class PlanEngine {
       const N = paydays.length;
       const paydaySet = new Set(paydays);
 
-      const savingsGoal = Number(s.savings?.monthlyGoal || 0);
+      const savingsGoal = savingsGoalFor(s, mk);
       const savingsPerPaycheck = N > 0 ? round2(savingsGoal / N) : 0;
       const savingsByPayIndex = new Array<number>(N).fill(savingsPerPaycheck);
       if (fixes.savingsCents && N > 0) savingsByPayIndex[N - 1] = round2(savingsGoal - savingsPerPaycheck * (N - 1));
@@ -302,7 +314,8 @@ export class PlanEngine {
       const isPay = new Array<boolean>(dayBills.length).fill(false);
       for (const [ms, list] of c.occ) for (const it of list) dayBills[Math.round((ms - monthStart) / DAY_MS)] += Number(it.amount);
       for (const p of paydays) isPay[Math.round((p - monthStart) / DAY_MS)] = true;
-      const tm = transferMath({ dayBills, isPay, N, AS2: seedForPlanning, TargetCarry, TB1, cushion, maxBills: maxBillsPerPaycheck });
+      const kept = keptMoveFor(s, mk, N);
+      const tm = transferMath({ dayBills, isPay, N, AS2: seedForPlanning, TargetCarry, TB1, cushion, maxBills: maxBillsPerPaycheck, kept });
       const nominalBillsPerPaycheck = tm.nominal;
       const minBillsPerPaycheckForCushion = tm.minForCushion;
       const desiredBillsPerPaycheck = tm.desired;
@@ -381,7 +394,7 @@ export class PlanEngine {
         paydays, payCaps: capInfo.payCaps, pay1Caps: capInfo.pay1Caps, pay2Caps: capInfo.pay2Caps, minPayCap: cap,
         otherIncomeTotal: capInfo.otherIncomeTotal, otherIncomePerPayday: capInfo.otherIncomePerPayday, otherIncomeAlloc: capInfo.otherIncomeAlloc,
         nextPaydayAfterLast, billsPerPaycheck, desiredBillsPerPaycheck, nominalBillsPerPaycheck, minBillsPerPaycheckForCushion,
-        maxBillsPerPaycheck, extraFunding, savingsPerPaycheck, savingsByPayIndex, savingsGoal, seedWanted,
+        maxBillsPerPaycheck, extraFunding, keptMove: !!kept, savingsPerPaycheck, savingsByPayIndex, savingsGoal, seedWanted,
         topup, startAfterTopup, TB2_at_start: round2(startBills), startBills: round2(startBills), startSavings: round2(startSavings),
         billsStartSurplus, endBills, endSavings, lowestBillsBal: round2(lowestBillsBal), lowestBillsBalDate,
         pocketSpentByPayIndex: spentByPayIndex, rows, ledgerBills: c.ledgerBills,

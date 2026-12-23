@@ -9,6 +9,7 @@ import {
 } from './dates';
 import { clampInt, round2 } from './money';
 import type { DateChange, PaydayAmount, PaydayMove, PaySchedule, RecurringItem, Rule, Settings } from './types';
+import { amountAt, cleanPast } from './amounts';
 import { cleanPauses, inPause } from './pause';
 import { occurrenceAmount } from './variableBills';
 
@@ -57,12 +58,27 @@ function usualForPay(pay: Partial<PaySchedule>, iso: string): string {
   return m ? m.from : iso;
 }
 
+/** A schedule's usual paycheck for the payday usually on `usualIso` (an earlier one when it has changed since). */
+const usualPaycheck = (pay: Partial<PaySchedule>, usualIso: string): number =>
+  amountAt(Number(pay.paycheckCap || 0), pay.was ? cleanPast(pay.was) : undefined, usualIso);
+
 /** What one pay schedule pays on its payday shown on `iso`: the one-time amount when one is set, else its usual paycheck. */
 export function paycheckOn(pay: Partial<PaySchedule>, iso: string): number {
-  const usual = Number(pay.paycheckCap || 0);
-  if (!pay.amounts?.length) return usual;
-  const a = validAmounts(pay).find((x) => x.date === usualForPay(pay, iso));
-  return a ? round2(Number(a.amount)) : usual;
+  if (!pay.amounts?.length && !pay.was?.length) return Number(pay.paycheckCap || 0);
+  const date = usualForPay(pay, iso);
+  const a = validAmounts(pay).find((x) => x.date === date);
+  return a ? round2(Number(a.amount)) : usualPaycheck(pay, date);
+}
+
+/** The usual date of a schedule's first payday on or after `iso`: where a new paycheck amount starts. */
+export function nextUsualPayday(pay: Partial<PaySchedule>, iso: string): string {
+  let mk = iso.slice(0, 7);
+  for (let g = 0; g < 24; g++) {
+    const p = getPaydaysForPay(mk, pay).find((ms) => isoDate(ms) >= iso);
+    if (p != null) return usualForPay(pay, isoDate(p));
+    mk = addMonthsKey(mk, 1);
+  }
+  return iso;
 }
 
 export interface PaydayAmountInfo { which: 'pay' | 'pay2'; usualDate: string; usual: number; amount: number; oneTime: boolean }
@@ -74,7 +90,7 @@ export function paydayAmountInfo(iso: string, settings: Pick<Settings, 'pay' | '
     if (!pay || !getPaydaysForPay(iso.slice(0, 7), pay).includes(parseISOToMs(iso))) continue;
     const usualDate = usualForPay(pay, iso);
     const a = validAmounts(pay).find((x) => x.date === usualDate);
-    const usual = Number(pay.paycheckCap || 0);
+    const usual = usualPaycheck(pay, usualDate);
     return { which, usualDate, usual, amount: a ? round2(Number(a.amount)) : usual, oneTime: !!a };
   }
   return null;
@@ -88,7 +104,7 @@ export function setPaydayAmount(settings: Pick<Settings, 'pay' | 'pay2'>, which:
   const pay = settings[which];
   if (!pay || !scheduledPaydaysForPay(usualIso.slice(0, 7), pay).includes(parseISOToMs(usualIso))) return false;
   const rest = validAmounts(pay).filter((a) => a.date !== usualIso);
-  const back = amount == null || !(amount > 0) || Math.abs(amount - Number(pay.paycheckCap || 0)) < 0.005;
+  const back = amount == null || !(amount > 0) || Math.abs(amount - usualPaycheck(pay, usualIso)) < 0.005;
   pay.amounts = back ? rest : [...rest, { date: usualIso, amount: round2(amount) }].sort((a, b) => a.date.localeCompare(b.date));
   return true;
 }
@@ -245,11 +261,14 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
     // A variable bill's due date with its own amount gets that amount; every other one uses the bill's amount.
     const hasOwn = !!b && b.amountType === 'variable' && !!b.overrides;
     const pauses = b?.pauses ? cleanPauses(b.pauses) : undefined;
+    // Dates before a change keep the amount they had.
+    const past = b?.was ? cleanPast(b.was) : undefined;
     const addOcc = (ms: number) => {
       if (pauses && Number.isFinite(ms) && inPause(pauses, isoDate(ms))) return;
-      if (!hasOwn) { addAt(ms, base); return; }
-      const own = Number.isFinite(ms) ? occurrenceAmount(b, isoDate(ms)) : undefined;
-      addAt(ms, own == null ? base : { ...base, amount: own });
+      if ((!hasOwn && !past) || !Number.isFinite(ms)) { addAt(ms, base); return; }
+      const iso = isoDate(ms);
+      const amount = (hasOwn ? occurrenceAmount(b, iso) : undefined) ?? amountAt(base.amount, past, iso);
+      addAt(ms, amount === base.amount ? base : { ...base, amount });
     };
     const rule = (b && b.rule ? b.rule : {}) as Rule;
     extraMonth = b?._extraMonth;

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { msUntilNextMidnight, todayIso, type IsoDate } from '../engine/dates';
 import { catchUpAutoPay } from '../engine/loans';
+import { withPast } from '../engine/pastMoves';
 import type { AppData } from '../engine/types';
 import { makeDefaultData } from '../data/defaults';
 import { loadAll, saveAll, storedRev } from '../data/storage';
@@ -129,10 +130,16 @@ export interface UpdateOpts {
   undo?: string;
   /** Apply to the real data even while What-if mode is on. */
   real?: boolean;
+  /**
+   * What the change does to paydays that already happened: `keep` leaves their Bills moves as they were (an amount that
+   * starts now, a pause); `correct` works them out again as if it was always so. Left out: nothing special.
+   */
+  past?: 'keep' | 'correct';
 }
 
-export function update(recipe: (d: AppData) => void, opts: UpdateOpts = {}) {
+export function update(change: (d: AppData) => void, opts: UpdateOpts = {}) {
   const s = useStore.getState();
+  const recipe: Recipe = opts.past ? (d) => withPast(d, change, opts.past!, s.today) : change;
   const target: 'data' | 'whatIf' = s.whatIf && !opts.real ? 'whatIf' : 'data';
   const next = structuredClone(s[target] as AppData);
   recipe(next);

@@ -3,6 +3,7 @@
  * date can get its own amount. That one payment changes everywhere (the Bills move, spending money, Unassigned,
  * balances and warnings), and nothing else does: not the default, not other due dates, not past ones.
  */
+import { amountOn } from './amounts';
 import { round2 } from './money';
 import type { IsoDate } from './dates';
 import type { RecurringItem } from './types';
@@ -26,7 +27,7 @@ export function setOccurrenceAmount(b: RecurringItem, iso: IsoDate, amount: numb
   if (b.amountType !== 'variable' || !ISO_RE.test(iso)) return false;
   const rest = { ...(b.overrides || {}) };
   delete rest[iso];
-  if (amount != null && Number.isFinite(amount) && amount >= 0 && Math.abs(round2(amount) - round2(Number(b.amount) || 0)) >= 0.005) rest[iso] = round2(amount);
+  if (amount != null && Number.isFinite(amount) && amount >= 0 && Math.abs(round2(amount) - amountOn(b, iso)) >= 0.005) rest[iso] = round2(amount);
   if (Object.keys(rest).length) b.overrides = rest; else delete b.overrides;
   return true;
 }

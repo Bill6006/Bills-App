@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { fmtDow, fmtShort, parseISOToMs } from '../../engine/dates';
 import { fmtMoney, round2 } from '../../engine/money';
 import { billChoices, fileTxn, linkedBill, linkTxn, markAsBill, namedBill, reviewAgain, reviewTxns, skipTxn } from '../../engine/bank/importer';
+import { plannedAmount } from '../../engine/bank/billDues';
 import { buildModel, predict, type Model } from '../../engine/bank/learn';
 import { amountRuleFor, sideText, type AmountHit } from '../../engine/bank/amountRules';
 import { describeMerchant } from '../../engine/bank/merchant';
@@ -92,18 +93,21 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
   const when = fmtShort(parseISOToMs(t.date));
   const file = (extraId: string) => update((d) => { fileTxn(d, t.id, [{ extraId, amount }], now()); }, { undo: `${t.merchant} (${when}) filed in ${names(extraId)}` });
   const guessBill = (t.billGuess ? data.bills.find((b) => b.id === t.billGuess!.id) : undefined) ?? (refund ? undefined : linkedBill(data, t) ?? namedBill(data, t));
-  const sameAsPlan = !!guessBill && Math.abs(Number(guessBill.amount) - amount) <= Math.max(0.5, amount * 0.02);
+  // What the plan has for the payment this charge is for (a bill's amount can have changed since).
+  const plannedFor = (b: RecurringItem) => plannedAmount(data, b, t.date);
+  const sameAsPlan = !!guessBill && Math.abs(plannedFor(guessBill) - amount) <= Math.max(0.5, amount * 0.02);
   const linkBill = (b: RecurringItem, how: { updateAmount?: boolean; extraTo?: string } = {}) => {
     const what = t.merchant.toLowerCase() === b.name.toLowerCase() ? `${b.name} (${when})` : `${t.merchant} (${when})`;
-    const extra = round2(amount - (Number(b.amount) || 0));
+    const extra = round2(amount - plannedFor(b));
     update((d) => { markAsBill(d, t.id, b.id, how, now()); }, {
       undo: how.updateAmount ? `${what} marked as your ${b.name} bill, now ${fmtMoney(amount)}`
-        : how.extraTo ? `${what}: bill ${fmtMoney(Number(b.amount) || 0)}, extra ${fmtMoney(extra)} in ${names(how.extraTo)}`
+        : how.extraTo ? `${what}: bill ${fmtMoney(plannedFor(b))}, extra ${fmtMoney(extra)} in ${names(how.extraTo)}`
           : `${what} marked as your ${b.name} bill`,
+      past: how.updateAmount ? 'keep' : undefined,
     });
   };
   const chooseBill = (b: RecurringItem) => {
-    if (Math.abs(Number(b.amount) - amount) > Math.max(0.5, amount * 0.02)) { setPending(b); setMode('billAmount'); } else linkBill(b);
+    if (Math.abs(plannedFor(b) - amount) > Math.max(0.5, amount * 0.02)) { setPending(b); setMode('billAmount'); } else linkBill(b);
   };
   const newBill = () => openItemEditor({
     kind: 'bill', initial: { name: t.merchant, amount, rule: { type: 'monthly_dom', dom: Number(t.date.slice(8, 10)) } },
@@ -118,7 +122,7 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
       </div>
       {guessBill && mode === 'pick' && (
         <Note tone="info" action={<button type="button" className="btn sm ghost" onClick={() => chooseBill(guessBill)}>Yes, it's my {guessBill.name} bill</button>}>
-          {sameAsPlan ? `Looks like your ${guessBill.name} bill.` : `Looks like your ${guessBill.name} bill, but your plan has it at ${fmtMoney(Number(guessBill.amount) || 0)}.`}
+          {sameAsPlan ? `Looks like your ${guessBill.name} bill.` : `Looks like your ${guessBill.name} bill, but your plan has it at ${fmtMoney(plannedFor(guessBill))}.`}
         </Note>
       )}
       {!guessBill && mode !== 'bill' && mode !== 'billAmount' && mode !== 'billExtra' && <p className="sub">{whyText(t, guesses, names, hit)}</p>}
@@ -144,14 +148,14 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
       )}
       {mode === 'bill' && <BillPicker t={t} onPick={chooseBill} onNew={newBill} onBack={() => setMode('pick')} />}
       {mode === 'billAmount' && pending && (() => {
-        const planned = Number(pending.amount) || 0;
+        const planned = plannedFor(pending);
         const extra = round2(amount - planned);
         return (
           <div className="stack">
             <p className="sub body">Your plan has {pending.name} at {fmtMoney(planned)}. This charge was {fmtMoney(amount)}{extra > 0 ? `, ${fmtMoney(extra)} more` : ''}.</p>
             <div className="choice-list">
               <button type="button" className="choice" onClick={() => linkBill(pending, { updateAmount: true })}>
-                <span className="strong">{extra > 0 ? 'The price went up' : 'The price went down'}</span><span className="sub">Change the bill to {fmtMoney(amount)} from now on.</span>
+                <span className="strong">{extra > 0 ? 'The price went up' : 'The price went down'}</span><span className="sub">Change the bill to {fmtMoney(amount)} from this payment on. Earlier ones stay as they were.</span>
               </button>
               {extra > 0 && (
                 <button type="button" className="choice" onClick={() => setMode('billExtra')}>
@@ -168,7 +172,7 @@ function ReviewItem({ t, model }: { t: BankTxn; model: Model }) {
       })()}
       {mode === 'billExtra' && pending && (
         <div className="stack">
-          <p className="sub">Which budget should the extra {fmtMoney(round2(amount - (Number(pending.amount) || 0)))} come out of?</p>
+          <p className="sub">Which budget should the extra {fmtMoney(round2(amount - plannedFor(pending)))} come out of?</p>
           <div className="chips">
             {[...opts.filter((o) => o.id === MISC_ID), ...opts.filter((o) => o.id !== MISC_ID)].map((o) => (
               <button key={o.id} type="button" className={`cp ${o.id === MISC_ID ? 'on-soft' : ''}`} onClick={() => linkBill(pending, { extraTo: o.id })}>{o.name}</button>

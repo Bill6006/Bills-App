@@ -3,6 +3,7 @@
  * cycle (a snack at the gym, a one-time top-up) is seen for what it is instead of being hidden as the bill.
  */
 import { DAY_MS, isoDate, parseISOToMs, type IsoDate } from '../dates';
+import { amountOn, amountsOf, startAmount } from '../amounts';
 import { round2 } from '../money';
 import { occurrencesForRange } from '../schedule';
 import { isVariable } from '../variableBills';
@@ -55,6 +56,24 @@ export function closeAmount(amount: number, planned: number, variable: boolean):
   return Math.abs(amount - planned) <= Math.max(1, planned * 0.25);
 }
 
+/** The bill's due date a charge on `date` is for, and what the plan has for it. */
+function dueNear(d: AppData, b: RecurringItem, date: IsoDate): { date: IsoDate; amount: number } | undefined {
+  const at = parseISOToMs(date);
+  let best: { ms: number; amount: number } | undefined;
+  for (const [ms, list] of occurrencesForRange(at - EXACT_DAYS * DAY_MS, at + EXACT_DAYS * DAY_MS, [b], d.settings)) {
+    if (!best || Math.abs(ms - at) < Math.abs(best.ms - at)) best = { ms, amount: round2(Number(list[0].amount) || 0) };
+  }
+  return best && { date: isoDate(best.ms), amount: best.amount };
+}
+/** What the plan has for the payment a charge on `date` is for (an earlier amount when the bill changed later). */
+export const plannedAmount = (d: AppData, b: RecurringItem, date: IsoDate): number => dueNear(d, b, date)?.amount ?? amountOn(b, date);
+/** The bill costs `amount` from the payment a charge on `date` was for. Payments before it keep what they had. */
+export function changePrice(d: AppData, b: RecurringItem, amount: number, date: IsoDate, today?: IsoDate) {
+  const next = startAmount(b, amount, dueNear(d, b, date)?.date ?? date, today, true);
+  b.amount = next.amount;
+  if (next.was) b.was = next.was; else delete b.was;
+}
+
 const money = (t: BankTxn) => round2(Math.abs(t.amount));
 const filedBill = (d: AppData, t: BankTxn): RecurringItem | undefined =>
   (t.amount < 0 && t.how.startsWith('bill:') ? d.bills.find((b) => (t.billId ? b.id === t.billId : b.name === t.how.slice(5))) : undefined);
@@ -64,7 +83,7 @@ const filedBill = (d: AppData, t: BankTxn): RecurringItem | undefined =>
  * older version of the app (which only compared the name and a rough amount), though that bill was already paid.
  */
 export function claimFiled(d: AppData, dues: BillDues): BankTxn[] {
-  const filed = d.bank.txns.flatMap((t) => { const b = filedBill(d, t); return b ? [{ t, b, off: Math.abs(money(t) - round2(Number(b.amount) || 0)) }] : []; });
+  const filed = d.bank.txns.flatMap((t) => { const b = filedBill(d, t); return b ? [{ t, b, off: Math.min(...amountsOf(b).map((a) => Math.abs(money(t) - a))) }] : []; });
   // The exact amount pays its due date first, then the closest ones.
   filed.sort((x, y) => x.off - y.off || x.t.date.localeCompare(y.t.date));
   const extra: BankTxn[] = [];
@@ -106,16 +125,22 @@ export function priceChecks(d: AppData, today: IsoDate): PriceCheck[] {
     // A one-time extra you put in a budget isn't the bill's price.
     const extra = d.spendEntries.filter((e) => e.bankTxnId === last.id).reduce((s, e) => s + e.amount, 0);
     const charged = round2(money(last) - extra), planned = round2(Number(bill.amount) || 0);
-    if (charged - planned <= 0.5) continue;
+    // The plan's amount now, or the one it had for that payment, already covers it.
+    if (charged - Math.max(planned, plannedAmount(d, bill, last.date)) <= 0.5) continue;
     if (Number(d.bank.priceOk?.[bill.id]) >= charged - 0.5) continue;
     out.push({ bill, charged, planned, date: last.date });
   }
   return out;
 }
 
-export function acceptPrice(d: AppData, billId: string, charged: number, change: boolean) {
+/** Change the bill to what it was charged, from the first charge at that price on, or keep the plan's amount. */
+export function acceptPrice(d: AppData, billId: string, charged: number, change: boolean, today?: IsoDate) {
   const b = d.bills.find((x) => x.id === billId);
   if (!b) return;
-  if (change) b.amount = charged;
+  const mixed = new Set(billMixups(d).map((t) => t.id));
+  const at = d.bank.txns.filter((t) => !mixed.has(t.id) && filedBill(d, t) === b).sort((x, y) => y.date.localeCompare(x.date));
+  const older = at.findIndex((t) => !isExact(money(t), charged));
+  const first = (older < 0 ? at : at.slice(0, older)).pop() ?? at[0];
+  if (change) { if (first) changePrice(d, b, charged, first.date, today); else b.amount = charged; }
   else d.bank.priceOk = { ...(d.bank.priceOk || {}), [billId]: charged };
 }

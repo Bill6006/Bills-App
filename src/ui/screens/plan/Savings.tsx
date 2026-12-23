@@ -17,6 +17,9 @@ import { nextOccurrences, RulePicker } from './ItemEditor';
 import { PlanHeader, useOpenOnRoute } from './common';
 import { unassignedImpact } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
+import { EarlierAmounts, WhenChoice } from '../../components/AmountChange';
+import { changeSavings, dropEarlier, type Opened, type When } from '../../../state/amountChange';
+import { savingsStart } from '../../../engine/pastMoves';
 
 interface MonthPoint { mk: MonthKey; start: number; end: number; added: number; withdrawn: number; items: Array<{ name: string; amount: number }> }
 
@@ -48,9 +51,15 @@ export function SavingsPage({ sub }: { sub?: string }) {
   const today = useStore((st) => st.today);
   const s = data.settings;
   // The monthly amount when you opened the page; changes are compared to it live as you type.
-  const [startGoal] = useState(() => data.settings.savings.monthlyGoal);
-  const goalImpact = useMemo(() => (Math.abs(s.savings.monthlyGoal - startGoal) < 0.005 ? null
-    : unassignedImpact({ ...data, settings: { ...s, savings: { ...s.savings, monthlyGoal: startGoal } } }, data, today, { skipSavings: true })), [data, today, startGoal]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saved: Opened = { amount: s.savings.monthlyGoal, was: s.savings.was, moves: s.pastMoves };
+  const [held, setHeld] = useState(saved);
+  const goalChanged = Math.abs(saved.amount - held.amount) >= 0.005;
+  const opened = goalChanged ? held : saved;
+  const startGoal = opened.amount;
+  const [when, setWhen] = useState<When>('next');
+  const setGoal = (amount: number, w: When) => { setHeld(opened); update((d) => changeSavings(d, opened, amount, w, today)); };
+  const goalImpact = useMemo(() => (goalChanged
+    ? unassignedImpact({ ...data, settings: { ...s, savings: { ...s.savings, monthlyGoal: startGoal, was: opened.was }, pastMoves: opened.moves } }, data, today, { skipSavings: true }) : null), [data, today, held]); // eslint-disable-line react-hooks/exhaustive-deps
   const mk = today.slice(0, 7);
   const horizon = clampInt(s.savings.timelineMonths || 12, 3, 36);
   const points = useMemo(() => monthPoints(engine, mk, horizon), [engine, mk, horizon]);
@@ -119,13 +128,15 @@ export function SavingsPage({ sub }: { sub?: string }) {
         <span className="lbl">Your plan</span>
         <div className="fields">
           <Field label="Save each month" hint={perPayText ? `This month: ${perPayText}` : 'Split across the month’s paydays'}>
-            {(id) => <MoneyInput id={id} value={s.savings.monthlyGoal} onChange={(v) => Number.isFinite(v) && update((d) => { d.settings.savings.monthlyGoal = Math.max(0, round2(v)); })} />}
+            {(id) => <MoneyInput id={id} value={s.savings.monthlyGoal} onChange={(v) => Number.isFinite(v) && setGoal(v, startGoal > 0 ? when : 'always')} />}
           </Field>
         </div>
+        {goalChanged && startGoal > 0 && <WhenChoice value={when} onChange={(w) => { setWhen(w); setGoal(s.savings.monthlyGoal, w); }} start={savingsStart(data, today)} old={startGoal} today={today} past={opened.was} />}
+        {!goalChanged && <EarlierAmounts list={s.savings.was} today={today} onRemove={(p) => update((d) => dropEarlier(d.settings.savings, p), { past: 'correct', undo: 'Earlier amount removed' })} />}
         {goalImpact && (
           <>
             <ImpactPreview impact={goalImpact} title={`Unassigned if you save ${fmtMoney(s.savings.monthlyGoal)} instead of ${fmtMoney(startGoal)}`} />
-            <button type="button" className="btn ghost sm" onClick={() => update((d) => { d.settings.savings.monthlyGoal = startGoal; })}>Put back {fmtMoney(startGoal)}</button>
+            <button type="button" className="btn ghost sm" onClick={() => setGoal(startGoal, 'next')}>Put back {fmtMoney(startGoal)}</button>
           </>
         )}
         <div className="fields">

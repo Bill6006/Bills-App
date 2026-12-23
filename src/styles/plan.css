@@ -151,6 +151,10 @@ details.bi-group[open] > .bi-head { border-bottom: 1px solid var(--line); }
 .choice:hover { border-color: color-mix(in oklab, var(--brass) 45%, var(--line-2)); }
 .choice:focus-visible { outline: 2px solid color-mix(in oklab, var(--brass) 60%, transparent); outline-offset: 2px; }
 .choice .strong { font-size: 15px; }
+/* One of them picked, like a radio button. */
+.choice.pick.on { border-color: var(--brass); box-shadow: inset 0 0 0 1px var(--brass); }
+.choice.pick .strong { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.choice.pick svg { width: 18px; height: 18px; color: var(--brass); flex: none; }
 
 /* Settings › Payment accounts: name, short form and a remove (or add) button on each line. */
 .acct-list { display: flex; flex-direction: column; gap: 8px; }

@@ -39,6 +39,24 @@ export interface RecurringItem {
   dueFlex?: DueFlex;
   /** Bills only: times without payments (a paused subscription), oldest first. See pause.ts. */
   pauses?: BillPause[];
+  /** Earlier amounts, when a change started on a date instead of always having been so. See amounts.ts. */
+  was?: PastAmount[];
+}
+
+/** An earlier amount: used for dates (or months, for savings) before `before`. `made`: the day you changed it. */
+export interface PastAmount { amount: number; before: IsoDate | MonthKey; made?: IsoDate }
+
+/**
+ * What each payday of a month moved to Bills, kept because an amount changed after the month's first payday. The change
+ * is made up on the 1st of the next month, so what you really moved stays and both paydays still move the same.
+ */
+export interface PastMove {
+  month: MonthKey;
+  bills: number;
+  /** Extra the month started with, when paychecks couldn't cover it (MonthPlan.extraFunding). */
+  extra?: number;
+  /** Paydays the month had; with another number of paydays the kept move no longer applies. */
+  paydays: number;
 }
 
 /** No payments from `from` up to (not including) `until`; without `until`, until it's turned back on. */
@@ -91,6 +109,8 @@ export interface PaySchedule {
   moved?: PaydayMove[];
   /** Paychecks that came in a different amount just once, by their usual date; paycheckCap stays the usual amount. */
   amounts?: PaydayAmount[];
+  /** Earlier usual paychecks, by usual payday. */
+  was?: PastAmount[];
 }
 
 /** One payday moved: the usual date and the day the money actually came. */
@@ -119,12 +139,15 @@ export interface Settings {
   pay2: PaySchedule | null;
   otherIncomes: RecurringItem[];
   transferSplit: TransferSplit;
-  savings: { monthlyGoal: number; timelineMonths: number };
+  /** was: earlier monthly amounts, by month. */
+  savings: { monthlyGoal: number; timelineMonths: number; was?: PastAmount[] };
   /**
    * Smoothing reserve: extra kept in the Bills account from month `from` on. Bills due before the paycheck that
    * covers them are paid from it and it refills by month end, so the Bills move stays even. Left out: none.
    */
   reserve?: { amount: number; from: MonthKey };
+  /** Months whose Bills move is kept as it was. See pastMoves.ts. */
+  pastMoves?: PastMove[];
 }
 
 export interface DebtPayment {

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { addMonthsKey, fmtDow, fmtShort, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
 import { clampInt, fmtMoney, round2 } from '../../../engine/money';
 import { getPaydaysForMonth, describeRule } from '../../../engine/schedule';
-import type { PayFrequency, PaySchedule, RecurringItem, Settings } from '../../../engine/types';
+import type { PastAmount, PayFrequency, PaySchedule, RecurringItem, Settings } from '../../../engine/types';
 import { DEFAULT_PAY } from '../../../data/defaults';
 import { activeData, update, useActive, useStore } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
@@ -14,17 +14,19 @@ import { nextOccurrences, openItemEditor } from './ItemEditor';
 import { PlanHeader, useOpenOnRoute } from './common';
 import { unassignedImpact } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
+import { EarlierAmounts, WhenChoice } from '../../components/AmountChange';
+import { changePaycheck, dropEarlier, paycheckStart, type Opened, type When } from '../../../state/amountChange';
 
 /** A one-time extra income saved without a date (it isn't counted anywhere until it has one). */
 const undated = (x: RecurringItem) => x.rule?.type === 'one_time' && !isValidIso(x.rule.anchor || '');
 
 /** View or edit one extra income (or add one): the same editor, save and delete everywhere it opens from. */
 export function openExtraIncome(item?: RecurringItem) {
-  const save = (next: RecurringItem) => {
+  const save = (next: RecurringItem, past?: 'keep' | 'correct') => {
     const exists = activeData().settings.otherIncomes.some((x) => x.id === next.id);
     update((d) => {
       d.settings.otherIncomes = exists ? d.settings.otherIncomes.map((x) => (x.id === next.id ? next : x)) : [...d.settings.otherIncomes, next];
-    }, { undo: exists ? 'Extra income saved' : 'Extra income added' });
+    }, { undo: exists ? 'Extra income saved' : 'Extra income added', past });
   };
   const remove = (x: RecurringItem) => update((d) => { d.settings.otherIncomes = d.settings.otherIncomes.filter((y) => y.id !== x.id); }, { undo: `${x.name || 'Extra income'} deleted` });
   openItemEditor({ kind: 'income', item, onSave: save, onDelete: remove });
@@ -49,7 +51,13 @@ function nextCombinedPaydays(s: Pick<Settings, 'pay' | 'pay2'>, fromIso: IsoDate
   return out;
 }
 
-function PayEditor({ pay, onChange, today, label }: { pay: PaySchedule; onChange: (p: PaySchedule) => void; today: IsoDate; label: string }) {
+/** `opened`: the paycheck when you opened the page. A change to it asks when it started. */
+function PayEditor({ pay, onChange, today, label, opened, onAmount, onForget }: {
+  pay: PaySchedule; onChange: (p: PaySchedule) => void; today: IsoDate; label: string;
+  opened: Opened; onAmount: (amount: number, when: When) => void; onForget: (p: PastAmount) => void;
+}) {
+  const [when, setWhen] = useState<When>('next');
+  const changed = opened.amount > 0 && pay.paycheckCap > 0 && Math.abs(pay.paycheckCap - opened.amount) >= 0.005;
   const [newDate, setNewDate] = useState<IsoDate>(today);
   const set = (patch: Partial<PaySchedule>) => onChange({ ...pay, ...patch });
   const next = upcomingPaydays(pay, today, 4);
@@ -57,10 +65,14 @@ function PayEditor({ pay, onChange, today, label }: { pay: PaySchedule; onChange
     <div className="stack">
       <div className="fields two">
         <Field label={`${label} take-home`} hint="What lands in your account">
-          {(id) => <MoneyInput id={id} value={pay.paycheckCap} onChange={(v) => Number.isFinite(v) && set({ paycheckCap: Math.max(0, round2(v)) })} />}
+          {(id) => <MoneyInput id={id} value={pay.paycheckCap} onChange={(v) => Number.isFinite(v) && onAmount(v, opened.amount > 0 ? when : 'always')} />}
         </Field>
         <Field label="How often">{(id) => <Select id={id} value={pay.frequency} options={FREQS} onChange={(v) => set({ frequency: v })} />}</Field>
       </div>
+      {changed && (
+        <WhenChoice value={when} onChange={(w) => { setWhen(w); onAmount(pay.paycheckCap, w); }} start={paycheckStart(pay, today)} old={opened.amount} today={today} past={opened.was} />
+      )}
+      {!changed && <EarlierAmounts list={pay.was} today={today} onRemove={onForget} />}
       {pay.frequency === 'semimonthly' && (
         <div className="fields two">
           <Field label="First payday" hint="Day of the month">{(id) => <NumberInput id={id} value={pay.semimonthlyDom1} min={1} max={31} onChange={(v) => set({ semimonthlyDom1: clampInt(v, 1, 31) })} />}</Field>
@@ -132,14 +144,21 @@ export function IncomePage({ sub }: { sub?: string }) {
   const upcoming = nextCombinedPaydays(s, today, 5);
 
   const setPay = (p: PaySchedule) => update((d) => { d.settings.pay = p; });
-  // Take-home pay when you opened the page; a change shows its effect on Unassigned as you type.
-  const [startCaps] = useState(() => ({ p1: data.settings.pay.paycheckCap, p2: data.settings.pay2?.paycheckCap ?? null }));
+  // Take-home pay when you opened the page (or added the second one); a change shows its effect as you type.
+  const saved = { moves: s.pastMoves, pay: { amount: s.pay.paycheckCap, was: s.pay.was }, pay2: s.pay2 ? { amount: s.pay2.paycheckCap, was: s.pay2.was } : null };
+  const [held, setHeld] = useState(saved);
+  const differs = (a: { amount: number } | null, o: { amount: number } | null) => !!a && !!o && Math.abs(a.amount - o.amount) >= 0.005;
+  const payChanged = differs(saved.pay, held.pay) || differs(saved.pay2, held.pay2);
+  const opened = payChanged ? held : saved;
+  const openedOf = (which: 'pay' | 'pay2'): Opened => ({ ...(opened[which] ?? { amount: 0 }), moves: opened.moves });
+  const setAmount = (which: 'pay' | 'pay2') => (amount: number, when: When) => { setHeld(opened); update((d) => changePaycheck(d, which, openedOf(which), amount, when, today)); };
+  const forget = (which: 'pay' | 'pay2') => (p: PastAmount) => update((d) => { const pay = d.settings[which]; if (pay) dropEarlier(pay, p); }, { past: 'correct', undo: 'Earlier amount removed' });
   const payImpact = useMemo(() => {
-    const p2 = s.pay2?.paycheckCap ?? null;
-    if (Math.abs(s.pay.paycheckCap - startCaps.p1) < 0.005 && (p2 == null || startCaps.p2 == null || Math.abs(p2 - startCaps.p2) < 0.005)) return null;
-    const before = { ...data, settings: { ...s, pay: { ...s.pay, paycheckCap: startCaps.p1 }, pay2: s.pay2 && startCaps.p2 != null ? { ...s.pay2, paycheckCap: startCaps.p2 } : s.pay2 } };
+    if (!payChanged) return null;
+    const back = (p: PaySchedule, o: { amount: number; was?: PaySchedule['was'] }) => ({ ...p, paycheckCap: o.amount, was: o.was });
+    const before = { ...data, settings: { ...s, pay: back(s.pay, opened.pay), pay2: s.pay2 && opened.pay2 ? back(s.pay2, opened.pay2) : s.pay2, pastMoves: opened.moves } };
     return unassignedImpact(before, data, today);
-  }, [data, today, startCaps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, today, held]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPay2 = (p: PaySchedule | null) => update((d) => { d.settings.pay2 = p; }, p ? {} : { undo: 'Second paycheck removed' });
 
   const openExtra = openExtraIncome;
@@ -162,7 +181,7 @@ export function IncomePage({ sub }: { sub?: string }) {
 
       <section className="card">
         <span className="lbl">Your paycheck</span>
-        <PayEditor pay={s.pay} onChange={setPay} today={today} label={s.pay2 ? 'Paycheck 1' : 'Paycheck'} />
+        <PayEditor pay={s.pay} onChange={setPay} today={today} label={s.pay2 ? 'Paycheck 1' : 'Paycheck'} opened={openedOf('pay')} onAmount={setAmount('pay')} onForget={forget('pay')} />
         {!(s.pay.paycheckCap > 0) && <Note tone="info">Enter your take-home pay so the app can plan each payday's transfers.</Note>}
         <ImpactPreview impact={payImpact} title="Unassigned with the new take-home pay" />
       </section>
@@ -172,7 +191,7 @@ export function IncomePage({ sub }: { sub?: string }) {
           <div className="grow"><div className="t">Second paycheck</div><div className="sub">A second job or a partner's pay that goes into the same plan.</div></div>
           <Switch checked={!!s.pay2} label="Second paycheck" onChange={(on) => setPay2(on ? { ...DEFAULT_PAY(today), frequency: 'biweekly' } : null)} />
         </div>
-        {s.pay2 && <PayEditor pay={s.pay2} onChange={(p) => setPay2(p)} today={today} label="Paycheck 2" />}
+        {s.pay2 && <PayEditor pay={s.pay2} onChange={(p) => setPay2(p)} today={today} label="Paycheck 2" opened={openedOf('pay2')} onAmount={setAmount('pay2')} onForget={forget('pay2')} />}
       </section>
 
       <section className="card flush">

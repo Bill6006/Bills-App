@@ -53,9 +53,20 @@ Below Payment method, a bill can also be labeled with the account it's paid from
 
 For a bill whose amount changes (electric, water), set **Amount type** to **Variable** when you add or edit it (existing bills are Fixed). Its amount becomes the usual amount for every due date. When a bill comes in, open that due date (on the Timeline or Home) and tap **Update this bill amount**: only that payment changes, at any upcoming due date however far away, and the Bills move, spending money, Unassigned, balances and warnings all follow, with a live preview before you save. The usual amount, other due dates and past months don't change. Update it again or tap **Use $…** to go back to the usual amount; the bill's editor lists the upcoming dates with their own amount, and saving the bill as Fixed drops them. Payment method, payment account and how it repeats stay as they are, and everything is saved, synced and backed up with your data.
 
+## When an amount changes
+
+Change the amount of a bill, budget, repeating extra income, your paycheck or the monthly savings, and the app asks when it starts:
+
+- **From the next one on**: the new amount starts with the next payment, payday or month (the date is shown), and everything before it keeps the old amount.
+- **It was always this**: the old amount was a mistake, so the past is corrected too (back to the last time it really changed).
+
+Both paydays in a month move the same amount to Bills. So once a month's first payday has passed, that month's moves stay what they were, and the difference is added (or comes back) on the 1st of the next month. The preview says so before you save. If the Bills account would dip under your cushion before then, Home asks you to add the money now. Pausing a bill works the same way.
+
+A price your bank charged (**Change to $…** under Plan › Bills, or **The price went up** in the review) starts with the first charge at that price. **Earlier amounts** in the editor lists what it was before; removing one means the newer amount counts for that time too. Amounts changed before this was added can't be recovered.
+
 ## Pausing a bill
 
-For a subscription you've paused, open the bill (Plan › Bills) and turn on **Pause this bill**. Pick the day it starts again, or leave that empty until you know. No payments are planned while it's paused, so the Bills moves go down for those months (both paydays in a month still move the same amount), and the payments come back on their own from the day you picked. Months before the pause don't change.
+For a subscription you've paused, open the bill (Plan › Bills) and turn on **Pause this bill**. Pick the day it starts again, or leave that empty until you know. No payments are planned while it's paused, so the Bills moves go down for those months (both paydays in a month still move the same amount), and the payments come back on their own from the day you picked. Months before the pause, and moves that already happened, don't change.
 
 ## Paid early, late or a different amount
 

@@ -13,13 +13,14 @@
  * A bill gets one charge per due date (billDues.ts). Any other charge at the same company is a purchase, or is asked about.
  */
 import { DAY_MS, parseISOToMs, type IsoDate } from '../dates';
+import { amountsOf } from '../amounts';
 import { isPausedOn } from '../pause';
 import { isVariable } from '../variableBills';
 import { newId } from '../loans';
 import { round2 } from '../money';
 import { MISC_ID, type AppData, type BankTxn, type RecurringItem, type SpendEntry } from '../types';
 import { amountRuleFor, type AmountHit } from './amountRules';
-import { BillDues, claimFiled, closeAmount, EXACT_DAYS, LINK_DAYS, NEAR_DAYS } from './billDues';
+import { BillDues, changePrice, claimFiled, closeAmount, EXACT_DAYS, LINK_DAYS, NEAR_DAYS, plannedAmount } from './billDues';
 import { buildModel, predict, type Model, type Prediction } from './learn';
 import { billPhrase, describeMerchant, GENERAL_STORES, nameWords, plainWords, sameStore, type MerchantInfo, type MerchantKind } from './merchant';
 import type { ParsedStatement, RawTxn } from './statement';
@@ -143,11 +144,11 @@ function billsInText(ctx: Ctx, words: string, m: MerchantInfo, amt: number) {
   const out: Array<{ b: RecurringItem; usual: number[]; linked: boolean }> = [];
   for (const l of (ctx.data.bank.billLinks || []).slice().sort((a, b) => Math.abs(a.amount - amt) - Math.abs(b.amount - amt))) {
     const b = l.text && words.includes(` ${l.text} `) ? ctx.data.bills.find((x) => x.id === l.billId) : undefined;
-    if (b) out.push({ b, usual: [l.amount, round2(Number(b.amount) || 0)], linked: true });
+    if (b) out.push({ b, usual: [l.amount, ...amountsOf(b)], linked: true });
   }
   for (const r of ctx.bills) {
     const b = !r.debt && namedIn(r, words, m) ? ctx.data.bills.find((x) => x.id === r.id) : undefined;
-    if (b) out.push({ b, usual: [round2(r.amount)], linked: false });
+    if (b) out.push({ b, usual: amountsOf(b), linked: false });
   }
   return out;
 }
@@ -157,8 +158,10 @@ function exactBill(ctx: Ctx, t: RawTxn, m: MerchantInfo): { id: string; name: st
   const amt = round2(-t.flow);
   const hit = billsInText(ctx, textOf(m, t), m, amt).find((x) => x.usual.some((u) => u > 0 && Math.abs(u - amt) < 0.005) && !isPausedOn(x.b, t.date));
   if (!hit) return undefined;
-  const planned = Math.abs(round2(Number(hit.b.amount) || 0) - amt) < 0.005;
-  return ctx.dues.take(hit.b.id, t.date, EXACT_DAYS, planned ? amt : undefined) ?? { id: hit.b.id, name: hit.b.name };
+  const at = amountsOf(hit.b).findIndex((a) => Math.abs(a - amt) < 0.005);
+  return ctx.dues.take(hit.b.id, t.date, EXACT_DAYS, at >= 0 ? amt : undefined)
+    // An earlier price charged once more still pays the due date it's near.
+    ?? (at > 0 ? ctx.dues.take(hit.b.id, t.date, EXACT_DAYS) : undefined) ?? { id: hit.b.id, name: hit.b.name };
 }
 
 /** One of your bills (or loans): sure when it pays a due date, or a guess when the name fits but something is off. */
@@ -172,7 +175,7 @@ function billMatch(ctx: Ctx, id: string, t: RawTxn, m: MerchantInfo): BillHit {
     const days = linked ? LINK_DAYS : NEAR_DAYS;
     const paid = usual.some((u) => closeAmount(amt, u, isVariable(b))) ? ctx.dues.take(b.id, t.date, days) : undefined;
     if (paid) return { sure: paid };
-    if (!out.guess) { out.guess = { id: b.id, name: b.name, amount: round2(Number(b.amount) || 0) }; out.covered = ctx.dues.covered(b.id, t.date, days); }
+    if (!out.guess) { out.guess = { id: b.id, name: b.name, amount: plannedAmount(ctx.data, b, t.date) }; out.covered = ctx.dues.covered(b.id, t.date, days); }
   }
   const loan = ctx.bills.find((r) => r.debt && namedIn(r, words, m) && nearAmount(amt, r.amount));
   if (loan) return { sure: { id: loan.id, name: loan.name } };
@@ -235,7 +238,7 @@ function classify(ctx: Ctx, id: string, t: RawTxn): PlanItem {
     const s = ctx.data.settings;
     if (m.kind === 'payroll') return skip('paycheck');
     if (internal) return skip('transfer');
-    if ([s.pay.paycheckCap, s.pay2?.paycheckCap].some((cap) => cap && Math.abs(Number(cap) - t.flow) < 1)) return skip('paycheck');
+    if ([s.pay, s.pay2].some((p) => p && amountsOf({ amount: p.paycheckCap, was: p.was }).some((cap) => cap > 0 && Math.abs(cap - t.flow) < 1))) return skip('paycheck');
     if (m.kind === 'interest' || m.kind === 'p2p' || !m.key || !ctx.model.byKey.has(m.key)) return skip('money in');
   }
   let billGuess: BillHit['guess'];
@@ -428,7 +431,7 @@ export function skipTxn(d: AppData, txnId: string, always = false) {
 
 /**
  * It's one of your bills, not spending. Pass a new bill to add it to your bills as well. Options:
- *  - updateAmount: the bill now costs this much (the plan's amount changes);
+ *  - updateAmount: the bill costs this much from this charge on (earlier payments keep their amount);
  *  - extraTo: a one-time extra; the plan's amount is the bill and what's above it is spending in this budget.
  * The bank's text is remembered for the bill, so the next charge like it is recognized on its own.
  */
@@ -444,8 +447,8 @@ export function markAsBill(d: AppData, txnId: string, bill: string | RecurringIt
   } else b = d.bills.find((x) => x.id === bill.id);
   if (!b) return false;
   const amount = round2(Math.abs(t.amount));
-  const planned = round2(Number(b.amount) || 0);
-  if (opts.updateAmount) b.amount = amount;
+  const planned = plannedAmount(d, b, t.date);
+  if (opts.updateAmount) changePrice(d, b, amount, t.date, nowIso.slice(0, 10) || undefined);
   clearEntries(d, t);
   t.how = `bill:${b.name}`;
   t.billId = b.id;
@@ -500,7 +503,7 @@ export function billChoices(d: AppData, t: BankTxn): Array<{ bill: RecurringItem
     if (t.billGuess?.id === b.id) s += 8;
     if ((d.bank.billLinks || []).some((l) => l.billId === b.id && words.includes(` ${l.text} `))) s += 6;
     if (info.key && (sameStore(info.key, t.merchantKey) || (info.key.length >= 4 && words.includes(` ${info.key} `)))) s += 4;
-    if (Number(b.amount) > 0 && Math.abs(Number(b.amount) - amt) <= Math.max(0.5, amt * 0.02)) s += 2;
+    if (amountsOf(b).some((a) => a > 0 && Math.abs(a - amt) <= Math.max(0.5, amt * 0.02))) s += 2;
     if (b.rule.type === 'monthly_dom' && Math.abs(Number(b.rule.dom || 0) - day) <= 3) s += 1;
     return s;
   };

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { addMonthsKey, fmtDow, fmtMonthLong, fmtRange, fmtShort, monthIndex, parseISOToMs, parseMonthKey, monthLong, type MonthKey } from '../../engine/dates';
+import { savingsGoalFor } from '../../engine/amounts';
 import { fmtMoney, round2 } from '../../engine/money';
 import { reserveFor, type PlanEngine } from '../../engine/plan';
 import { occurrencesForRange } from '../../engine/schedule';
@@ -97,10 +98,13 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
           <Row op="−" label={`Already there on ${fmtShort(plan.monthStart)}`} sub={`Bills before the first payday, plus cushion${reserveFor(s, topic.mk) > 0 ? ' and reserve' : ''}`} amount={plan.AS2} />
           <Row op="÷" label={`${N} payday${N === 1 ? '' : 's'}`} sub={plan.paydays.map((p) => fmtShort(p)).join(' and ')} amount={plan.nominalBillsPerPaycheck} result />
         </div>
-        {plan.minBillsPerPaycheckForCushion > plan.nominalBillsPerPaycheck + 0.004 && (
+        {plan.keptMove && Math.abs(plan.billsPerPaycheck - plan.nominalBillsPerPaycheck) > 0.004 && (
+          <Note tone="info">{fmtShort(Math.min(...plan.paydays))} had already happened when an amount changed, so {mname(topic.mk)}'s moves stay {fmtMoney(plan.billsPerPaycheck)} each. The difference is made up on {fmtShort(nextPlan.monthStart)}.</Note>
+        )}
+        {!plan.keptMove && plan.minBillsPerPaycheckForCushion > plan.nominalBillsPerPaycheck + 0.004 && (
           <Note tone="info">To stay above your {fmtMoney(s.cushion)} cushion on every day of the month, each payday has to move at least {fmtMoney(plan.minBillsPerPaycheckForCushion)}, so that's used instead.</Note>
         )}
-        {plan.billsPerPaycheck < plan.desiredBillsPerPaycheck - 0.004 && (
+        {!plan.keptMove && plan.billsPerPaycheck < plan.desiredBillsPerPaycheck - 0.004 && (
           <Note tone="bad">Capped at {fmtMoney(plan.billsPerPaycheck)}: your smallest paycheck this month ({fmtMoney(plan.minPayCap)}) minus the Savings move.</Note>
         )}
         {plan.extraFunding > 0.009 && (
@@ -178,6 +182,7 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
     const rows = plan.rows.filter((r) => r.ms <= todayMs);
     const adds = round2(rows.reduce((t, r) => t + r.savingsIn, 0));
     const outs = round2(rows.reduce((t, r) => t + r.savingsOut, 0));
+    const goals = Array.from({ length: Math.max(0, months) }, (_, i) => savingsGoalFor(s, addMonthsKey(trueMonth, i)));
     let withdrawalsBefore = 0;
     for (let i = 0; i < months; i++) withdrawalsBefore += engine.eventsTotal(addMonthsKey(trueMonth, i));
     title = 'Savings should have today';
@@ -185,7 +190,7 @@ function WhySheet({ engine, topic, onClose }: { engine: PlanEngine; topic: WhyTo
     body = (
       <div className="formula">
         <Row label={`Balance on ${fmtShort(parseISOToMs(`${trueMonth}-01`))}`} sub="The savings balance you entered" amount={s.baseSavingsBalance} />
-        {months > 0 && <Row op="+" label={`${months} month${months === 1 ? '' : 's'} of savings`} sub={`${fmtMoney(s.savings.monthlyGoal)} a month`} amount={round2(months * s.savings.monthlyGoal)} />}
+        {months > 0 && <Row op="+" label={`${months} month${months === 1 ? '' : 's'} of savings`} sub={goals.every((g) => g === goals[0]) ? `${fmtMoney(goals[0])} a month` : 'What each month was set to'} amount={round2(goals.reduce((t, g) => t + g, 0))} />}
         {withdrawalsBefore > 0 && <Row op="−" label="Planned withdrawals" sub={`Before ${fmtMonthLong(mk)}`} amount={round2(withdrawalsBefore)} />}
         <Row op="+" label="Moved in this month" sub="Payday savings moves so far" amount={adds} />
         {outs > 0 && <Row op="−" label="Withdrawn this month" amount={outs} />}

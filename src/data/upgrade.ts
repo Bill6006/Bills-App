@@ -6,6 +6,8 @@ import { validDueChange } from '../engine/loans';
 import { DEFAULT_PAY, DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
 import { cleanVariable } from '../engine/variableBills';
 import { cleanPauses } from '../engine/pause';
+import { cleanPast } from '../engine/amounts';
+import { cleanPastMoves } from '../engine/pastMoves';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -46,6 +48,8 @@ function keepIf<T extends Obj>(o: T, key: string, cleaned: unknown): T {
   return rest;
 }
 
+const dropPast = <T extends object>(o: T, by: 'day' | 'month' = 'day'): T => keepIf(o as T & Obj, 'was', cleanPast((o as Obj).was, by));
+
 export function upgradeData(raw: unknown, today: IsoDate): AppData {
   const base = makeDefaultData(today);
   if (!isObj(raw)) return base;
@@ -63,6 +67,13 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     transferSplit: { ...base.settings.transferSplit, ...(isObj(s.transferSplit) ? s.transferSplit : {}) },
     savings: { ...base.settings.savings, ...(isObj(s.savings) ? s.savings : {}) },
   };
+  // Earlier amounts and kept Bills moves stay only when they're usable.
+  settings.pay = dropPast(settings.pay);
+  if (settings.pay2) settings.pay2 = dropPast(settings.pay2);
+  settings.savings = dropPast(settings.savings, 'month');
+  settings.otherIncomes = settings.otherIncomes.map((x) => dropPast(x));
+  const moves = cleanPastMoves((s as Obj).pastMoves);
+  if (moves) settings.pastMoves = moves; else delete settings.pastMoves;
   // A smoothing reserve stays only with an amount above zero and a start month.
   const r0 = (s as Obj).reserve;
   if (isObj(r0) && Number.isFinite(Number(r0.amount)) && Number(r0.amount) > 0 && isMonthKey(r0.from)) settings.reserve = { amount: Math.round(Number(r0.amount) * 100) / 100, from: r0.from };
@@ -84,7 +95,7 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
   const bills = recs<AppData['bills'][number]>(r.bills).map((raw) => {
     if (!isObj(raw)) return raw;
     // A due-date change, Bill Optimization limits and pauses stay only when they're usable.
-    const b = keepIf(keepIf(keepIf(cleanVariable(raw) as AppData['bills'][number] & Obj, 'dateChange', validDateChange(raw.dateChange) ?? undefined), 'dueFlex', cleanFlex(raw.dueFlex)), 'pauses', cleanPauses(raw.pauses));
+    const b = keepIf(keepIf(keepIf(keepIf(cleanVariable(raw) as AppData['bills'][number] & Obj, 'dateChange', validDateChange(raw.dateChange) ?? undefined), 'dueFlex', cleanFlex(raw.dueFlex)), 'pauses', cleanPauses(raw.pauses)), 'was', cleanPast(raw.was));
     const badMethod = 'payMethod' in b && !isPayMethod(b.payMethod);
     const badAccount = 'payAccount' in b && !(typeof b.payAccount === 'string' && b.payAccount);
     if (!badMethod && !badAccount) return b;
@@ -93,7 +104,7 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
     if (badAccount) delete rest.payAccount;
     return rest;
   });
-  const extras = recs<AppData['extras'][number]>(r.extras);
+  const extras = recs<AppData['extras'][number]>(r.extras).map((x) => dropPast(x));
   const order = isObj(r.order) ? (r.order as AppData['order']) : { bills: [], extras: [] };
   const fixOrder = (saved: unknown, ids: string[]) => {
     const list = arr<string>(saved).filter((id, i, a) => ids.includes(id) && a.indexOf(id) === i);

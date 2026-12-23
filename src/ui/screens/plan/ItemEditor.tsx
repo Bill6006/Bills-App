@@ -14,6 +14,10 @@ import { upcomingOverrides } from '../../../engine/variableBills';
 import { currentPause, withPause } from '../../../engine/pause';
 import { unassignedImpact, withItem } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
+import { EarlierAmounts, SettledNote, WhenChoice } from '../../components/AmountChange';
+import { datedItem, itemStart, pastOf, settledLater, type When } from '../../../state/amountChange';
+import { startAmount } from '../../../engine/amounts';
+import { correctPastMoves, keepPastMoves } from '../../../engine/pastMoves';
 
 const TYPES: Array<{ value: RuleType; label: string }> = [
   { value: 'monthly_dom', label: 'Monthly' },
@@ -79,7 +83,8 @@ export interface ItemEditorOpts {
   item?: RecurringItem;
   /** Starting values for a new item (e.g. a bill made from a bank charge). */
   initial?: { name?: string; amount?: number; rule?: Rule };
-  onSave: (item: RecurringItem) => void;
+  /** past: what the change does to paydays that already happened (see UpdateOpts). */
+  onSave: (item: RecurringItem, past?: 'keep' | 'correct') => void;
   onDelete?: (item: RecurringItem) => void;
   onMove?: (item: RecurringItem, dir: -1 | 1) => void;
 }
@@ -123,7 +128,10 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const [pause, setPause] = useState<BillPause | null>(kind === 'bill' ? currentPause(item, today) ?? null : null);
   const pauses = kind === 'bill' ? withPause(item, pause, today) : undefined;
   const pauseOk = !pause?.until || pause.until > pause.from;
-  const draft: RecurringItem = {
+  // A changed amount starts with the next payment, or was always so; earlier amounts stay with the item.
+  const [when, setWhen] = useState<When>('next');
+  const [earlier, setEarlier] = useState(item?.was);
+  const base: RecurringItem = {
     id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
     ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
     ...(kind === 'bill' && payMethod ? { payMethod } : {}),
@@ -133,20 +141,37 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
     ...(kind === 'bill' && item?.dueFlex ? { dueFlex: item.dueFlex } : {}),
     ...(pauses ? { pauses } : {}),
   };
+  const amountChanged = !!item && Number.isFinite(amount) && Math.abs(item.amount - round2(amount)) >= 0.005;
+  const start = useMemo(() => (item ? itemStart(base, data.settings, today) : null), [item, rule, pause, data.settings, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asks = amountChanged && start != null;
+  const had = { amount: item?.amount ?? 0, was: earlier };
+  const amounts = amountChanged ? datedItem(had, round2(amount), asks && when === 'next' ? start : null, today)
+    // An amount still to come moves with the payment it starts with when the schedule changes.
+    : ruleChanged && start && earlier?.some((p) => p.before > today) ? startAmount(had, had.amount, start, today) : had;
+  const draft: RecurringItem = { ...base, ...(amounts.was?.length ? { was: amounts.was } : {}) };
+  const pausesChanged = JSON.stringify(item?.pauses) !== JSON.stringify(pauses);
+  const past = asks && when === 'next' ? pastOf('next') : amountChanged || earlier !== item?.was ? pastOf('always') : item && pausesChanged ? pastOf('next') : undefined;
   const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount, pause]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
-  const impact = useMemo(() => {
-    if (!Number.isFinite(amount) || amount < 0) return null;
+  const { impact, settled } = useMemo(() => {
+    const none = { impact: null, settled: null };
+    if (!Number.isFinite(amount) || amount < 0) return none;
     const sameOwn = JSON.stringify(variable ? overrides : {}) === JSON.stringify(item?.amountType === 'variable' ? item?.overrides ?? {} : {});
-    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule) && sameOwn && JSON.stringify(item.pauses) === JSON.stringify(pauses)) return null;
-    return unassignedImpact(data, withItem(data, kind, draft), today, { skipBudgetId: kind === 'budget' ? draft.id : undefined });
-  }, [data, today, amount, rule, kind, amountType, overrides, pause]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (item && !amountChanged && JSON.stringify(item.rule) === JSON.stringify(rule) && sameOwn && !pausesChanged && earlier === item.was) return none;
+    const put = withItem(data, kind, draft);
+    const after = { ...put, settings: { ...put.settings } };
+    if (past === 'keep') keepPastMoves(data, after, today); else if (past) correctPastMoves(data, after, today);
+    return {
+      impact: unassignedImpact(data, after, today, { skipBudgetId: kind === 'budget' ? draft.id : undefined }),
+      settled: past === 'keep' ? settledLater(data, after, today) : null,
+    };
+  }, [data, today, amount, rule, kind, amountType, overrides, pause, when, earlier]); // eslint-disable-line react-hooks/exhaustive-deps
   const valid = pauseOk && name.trim().length > 0 && Number.isFinite(amount) && amount >= 0 && (rule.type === 'perpay' || rule.type === 'monthly_dom' || rule.type === 'weekly_dow' || isValidIso(rule.anchor || ''));
   return (
     <Sheet title={item ? c.edit : c.new} onClose={onClose}
       footer={<>
         {item && onDelete && <button type="button" className="btn danger" style={{ flex: '0 0 auto' }} aria-label="Delete" onClick={() => { onDelete(item); onClose(); }}><IconTrash /></button>}
-        <button type="button" className="btn" disabled={!valid} onClick={() => { onSave(draft); onClose(); }}>{item ? 'Save' : 'Add'}</button>
+        <button type="button" className="btn" disabled={!valid} onClick={() => { onSave(draft, past); onClose(); }}>{item ? 'Save' : 'Add'}</button>
       </>}>
       <div className="fields">
         <Field label={c.name}>{(id) => <TextInput id={id} value={name} onChange={setName} placeholder={c.placeholder} autoFocus={!item} />}</Field>
@@ -154,6 +179,8 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
           {(id) => <MoneyInput id={id} value={Number.isFinite(amount) ? amount : null} onChange={setAmount} />}
         </Field>
       </div>
+      {asks && <WhenChoice value={when} onChange={setWhen} start={start} old={item.amount} today={today} past={earlier} />}
+      <EarlierAmounts list={earlier} today={today} onRemove={(p) => setEarlier((cur) => cur?.filter((x) => x !== p))} />
       {kind === 'bill' && (
         <div className="field"><span className="lbl">Amount type</span>
           <div className="chips" role="radiogroup" aria-label="Amount type">
@@ -228,6 +255,7 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
         {next.length === 0 && Number.isFinite(amount) && <><br />{pause && !pause.until ? 'Paused, so no upcoming dates.' : 'No upcoming dates.'}</>}
       </Note>
       <ImpactPreview impact={impact} />
+      <SettledNote s={settled} />
       {item && onMove && (
         <div className="btn-row">
           <button type="button" className="btn ghost sm" onClick={() => onMove(item, -1)}><IconArrowUp />Move up</button>
