@@ -9,13 +9,17 @@
  *  - the same purchase from a different file type (CSV one time, QFX the next) is matched by store, amount and date;
  *  - a purchase you already logged by hand is linked to that log instead of being added again;
  *  - pending transactions are left out, so a hold and its final charge can't both count.
+ *
+ * A bill gets one charge per due date (billDues.ts). Any other charge at the same company is a purchase, or is asked about.
  */
 import { DAY_MS, parseISOToMs, type IsoDate } from '../dates';
+import { isPausedOn } from '../pause';
+import { isVariable } from '../variableBills';
 import { newId } from '../loans';
 import { round2 } from '../money';
-import { occurrencesForRange } from '../schedule';
 import { MISC_ID, type AppData, type BankTxn, type RecurringItem, type SpendEntry } from '../types';
 import { amountRuleFor, type AmountHit } from './amountRules';
+import { BillDues, claimFiled, closeAmount, EXACT_DAYS, LINK_DAYS, NEAR_DAYS } from './billDues';
 import { buildModel, predict, type Model, type Prediction } from './learn';
 import { billPhrase, describeMerchant, GENERAL_STORES, nameWords, plainWords, sameStore, type MerchantInfo, type MerchantKind } from './merchant';
 import type { ParsedStatement, RawTxn } from './statement';
@@ -86,7 +90,7 @@ export function merchantOf(t: RawTxn): MerchantInfo {
 }
 
 interface BillRef { id: string; key: string; known: boolean; name: string; amount: number; debt: boolean; words: string[]; strict: boolean }
-interface Ctx { data: AppData; model: Model; today: IsoDate; bills: BillRef[]; usedEntries: Set<string>; internal: Set<string> }
+interface Ctx { data: AppData; model: Model; today: IsoDate; bills: BillRef[]; usedEntries: Set<string>; internal: Set<string>; dues: BillDues; exact: Map<string, { id: string; name: string }> }
 
 /**
  * Money that leaves one of your accounts and arrives in another in the same file (the same amount, within three
@@ -122,34 +126,59 @@ const textOf = (m: MerchantInfo, t: { description: string; memo?: string }) => `
 /** Bills like electric vary, but not tenfold. */
 const nearAmount = (amt: number, base: number) => !(base > 0) || (amt >= base * 0.5 && amt <= base * 2);
 
-interface BillHit { sure?: { id: string; name: string }; guess?: { id: string; name: string; amount: number } }
+interface BillHit {
+  sure?: { id: string; name: string };
+  guess?: { id: string; name: string; amount: number };
+  /** The guessed bill's payment around this date is already accounted for, so this is likely a purchase. */
+  covered?: boolean;
+}
 
-/** One of your bills (or loans): sure, or a guess when the name fits but the amount is far from the plan's. */
-function billMatch(ctx: Ctx, t: RawTxn, m: MerchantInfo): BillHit {
+/** The bill's name is in the text. A bill named after a store where you also shop ("Google Play Pass", "Amazon Prime")
+ *  needs its whole name in the text. */
+const namedIn = (b: BillRef, words: string, m: MerchantInfo) => (b.key.length >= 4 || b.known)
+  && (b.strict ? b.words.length > 0 && b.words.every((w) => words.includes(` ${w} `)) : sameStore(b.key, m.key) || words.includes(` ${b.key} `));
+
+/** Your bills this text could be, with the amount to compare: remembered bank text first (closest amount first), then names. */
+function billsInText(ctx: Ctx, words: string, m: MerchantInfo, amt: number) {
+  const out: Array<{ b: RecurringItem; usual: number[]; linked: boolean }> = [];
+  for (const l of (ctx.data.bank.billLinks || []).slice().sort((a, b) => Math.abs(a.amount - amt) - Math.abs(b.amount - amt))) {
+    const b = l.text && words.includes(` ${l.text} `) ? ctx.data.bills.find((x) => x.id === l.billId) : undefined;
+    if (b) out.push({ b, usual: [l.amount, round2(Number(b.amount) || 0)], linked: true });
+  }
+  for (const r of ctx.bills) {
+    const b = !r.debt && namedIn(r, words, m) ? ctx.data.bills.find((x) => x.id === r.id) : undefined;
+    if (b) out.push({ b, usual: [round2(r.amount)], linked: false });
+  }
+  return out;
+}
+
+/** The bill this charge pays to the cent (its name or remembered text, and the planned or remembered amount). */
+function exactBill(ctx: Ctx, t: RawTxn, m: MerchantInfo): { id: string; name: string } | undefined {
+  const amt = round2(-t.flow);
+  const hit = billsInText(ctx, textOf(m, t), m, amt).find((x) => x.usual.some((u) => u > 0 && Math.abs(u - amt) < 0.005) && !isPausedOn(x.b, t.date));
+  if (!hit) return undefined;
+  const planned = Math.abs(round2(Number(hit.b.amount) || 0) - amt) < 0.005;
+  return ctx.dues.take(hit.b.id, t.date, EXACT_DAYS, planned ? amt : undefined) ?? { id: hit.b.id, name: hit.b.name };
+}
+
+/** One of your bills (or loans): sure when it pays a due date, or a guess when the name fits but something is off. */
+function billMatch(ctx: Ctx, id: string, t: RawTxn, m: MerchantInfo): BillHit {
+  const exact = ctx.exact.get(id);
+  if (exact) return { sure: exact };
   const words = textOf(m, t);
   const amt = round2(-t.flow);
-  let guess: BillHit['guess'];
-  // Bank text you said is a bill (closest remembered amount first, when several bills share it).
-  const links = (ctx.data.bank.billLinks || []).slice().sort((a, b) => Math.abs(a.amount - amt) - Math.abs(b.amount - amt));
-  for (const l of links) {
-    const b = l.text && words.includes(` ${l.text} `) ? ctx.data.bills.find((x) => x.id === l.billId) : undefined;
-    if (!b) continue;
-    if (nearAmount(amt, l.amount) || nearAmount(amt, Number(b.amount) || 0)) return { sure: { id: b.id, name: b.name } };
-    guess ??= { id: b.id, name: b.name, amount: Number(b.amount) || 0 };
+  const out: BillHit = {};
+  for (const { b, usual, linked } of billsInText(ctx, words, m, amt)) {
+    const days = linked ? LINK_DAYS : NEAR_DAYS;
+    const paid = usual.some((u) => closeAmount(amt, u, isVariable(b))) ? ctx.dues.take(b.id, t.date, days) : undefined;
+    if (paid) return { sure: paid };
+    if (!out.guess) { out.guess = { id: b.id, name: b.name, amount: round2(Number(b.amount) || 0) }; out.covered = ctx.dues.covered(b.id, t.date, days); }
   }
-  // The bill's name in the text and a similar amount. A bill named after a store where you also shop
-  // ("Google Play Pass", "Amazon Prime") needs its whole name in the text.
-  for (const b of ctx.bills) {
-    const named = b.strict ? b.words.length > 0 && b.words.every((w) => words.includes(` ${w} `)) : sameStore(b.key, m.key) || words.includes(` ${b.key} `);
-    if ((b.key.length < 4 && !b.known) || !named) continue;
-    if (nearAmount(amt, b.amount)) return { sure: { id: b.id, name: b.name } };
-    if (!b.debt) guess ??= { id: b.id, name: b.name, amount: b.amount };
-  }
-  // Same amount within a few days of a bill's date.
-  const ms = parseISOToMs(t.date);
-  const occ = occurrencesForRange(ms - 4 * DAY_MS, ms + 4 * DAY_MS, ctx.data.bills, ctx.data.settings);
-  for (const list of occ.values()) for (const o of list) if (Math.abs(Number(o.amount) - amt) < 0.005) return { sure: { id: o.id, name: o.name } };
-  return { guess };
+  const loan = ctx.bills.find((r) => r.debt && namedIn(r, words, m) && nearAmount(amt, r.amount));
+  if (loan) return { sure: { id: loan.id, name: loan.name } };
+  // The same amount within a few days of a bill's date.
+  const same = ctx.dues.takeAmount(amt, t.date, 4);
+  return same ? { sure: same } : out;
 }
 
 /**
@@ -210,11 +239,14 @@ function classify(ctx: Ctx, id: string, t: RawTxn): PlanItem {
     if (m.kind === 'interest' || m.kind === 'p2p' || !m.key || !ctx.model.byKey.has(m.key)) return skip('money in');
   }
   let billGuess: BillHit['guess'];
+  // It names one of your bills, so it's asked about. Your own rule for the store only decides once that bill is paid.
+  let ruleAsks = false;
   if (!moneyIn) {
-    const bill = billMatch(ctx, t, m);
-    if (bill.sure) return { ...skip('bill'), txn: { ...txn, status: 'skipped', how: `bill:${bill.sure.name}`, billId: bill.sure.id } };
+    const bill = billMatch(ctx, id, t, m);
+    if (bill.sure) return { ...skip('bill'), txn: { ...txn, status: 'skipped', how: `bill:${bill.sure.name}`, billId: bill.sure.id, billOk: true } };
     if (internal) return skip('transfer');
     billGuess = bill.guess;
+    ruleAsks = !!bill.guess && !bill.covered;
   }
 
   const refund = moneyIn;
@@ -229,17 +261,18 @@ function classify(ctx: Ctx, id: string, t: RawTxn): PlanItem {
   const hit = amountRuleFor(ctx.data.bank.amountRules, m, t.flow, (id) => ctx.model.budgets.has(id)) ?? undefined;
   const learned = prediction.suggestions.map((s) => ({ extraId: s.extraId, p: round2(s.p) }));
   const suggest = hit ? [{ extraId: hit.extraId, p: 1 }, ...learned.filter((s) => s.extraId !== hit.extraId)].slice(0, 3) : learned;
-  const withSuggest = { ...txn, suggest, maybeSameAs: maybe?.id, ...(billGuess ? { billGuess } : {}) };
-  if (hit && rule?.action !== 'ask' && !maybe && !billGuess) {
-    return { txn: { ...withSuggest, status: 'logged', how: 'amount' }, action: 'log', extraId: hit.extraId, refund, prediction, amountRule: hit };
+  const filed = { ...txn, suggest, maybeSameAs: maybe?.id };
+  const withSuggest = { ...filed, ...(billGuess ? { billGuess } : {}) };
+  if (hit && rule?.action !== 'ask' && !maybe && !ruleAsks) {
+    return { txn: { ...filed, status: 'logged', how: 'amount' }, action: 'log', extraId: hit.extraId, refund, prediction, amountRule: hit };
   }
   if (hit) return { txn: withSuggest, action: 'review', refund, prediction, amountRule: hit };
-  if (rule?.action === 'budget' && rule.extraId && ctx.model.budgets.has(rule.extraId) && !maybe && !billGuess) {
-    return { txn: { ...withSuggest, status: 'logged', how: 'rule' }, action: 'log', extraId: rule.extraId, refund, prediction };
+  if (rule?.action === 'budget' && rule.extraId && ctx.model.budgets.has(rule.extraId) && !maybe && !ruleAsks) {
+    return { txn: { ...filed, status: 'logged', how: 'rule' }, action: 'log', extraId: rule.extraId, refund, prediction };
   }
   const mustAsk = rule?.action === 'ask' || m.kind === 'p2p' || m.kind === 'fee' || !!maybe || !!billGuess;
   if (!mustAsk && prediction.auto) {
-    return { txn: { ...withSuggest, status: 'logged', how: 'auto' }, action: 'log', extraId: prediction.suggestions[0].extraId, refund, prediction };
+    return { txn: { ...filed, status: 'logged', how: 'auto' }, action: 'log', extraId: prediction.suggestions[0].extraId, refund, prediction };
   }
   return { txn: withSuggest, action: 'review', refund, prediction };
 }
@@ -256,10 +289,14 @@ export function planImport(data: AppData, parsed: ParsedStatement, today: IsoDat
   }).filter((b) => b.key);
   const ids = txnIds(parsed.txns);
   const internal = new Set([...internalPairs(parsed.txns)].map((i) => ids[i]));
-  const ctx: Ctx = { data, model, today, bills, usedEntries: new Set(), internal };
+  const days = [...parsed.txns.map((t) => t.date), ...data.bank.txns.filter((t) => t.how.startsWith('bill:')).map((t) => t.date)].sort();
+  const dues = new BillDues(data, days[0] ?? today, days[days.length - 1] ?? today);
+  claimFiled(data, dues);
+  const ctx: Ctx = { data, model, today, bills, usedEntries: new Set(), internal, dues, exact: new Map() };
   const known = new Set(data.bank.txns.map((t) => t.id));
   const items: PlanItem[] = [];
   let alreadyImported = 0, pending = 0;
+  const fresh: Array<{ t: RawTxn; id: string }> = [];
   parsed.txns.forEach((t, i) => {
     if (t.pending && !opts.includePending) { pending++; return; }
     const id = ids[i];
@@ -268,8 +305,16 @@ export function planImport(data: AppData, parsed: ParsedStatement, today: IsoDat
     const key = merchantOf(t).key;
     const crossFormat = data.bank.txns.some((o) => format(o.id) !== format(id) && Math.abs(o.amount - t.flow) < 0.005 && Math.abs(dayDiff(o.date, t.date)) <= 3 && (!key || !o.merchantKey || sameStore(o.merchantKey, key)));
     if (crossFormat) { alreadyImported++; return; }
-    items.push(classify(ctx, id, t));
+    fresh.push({ t, id });
   });
+  // Charges for a bill's exact amount pay their due dates first, whatever order the file is in.
+  for (const { t, id } of [...fresh].sort((a, b) => a.t.date.localeCompare(b.t.date))) {
+    const m = merchantOf(t);
+    if (t.flow >= 0 || m.kind === 'transfer' || m.kind === 'cardPayment' || (m.key && data.bank.rules.some((r) => r.action === 'skip' && sameStore(r.key, m.key)))) continue;
+    const bill = exactBill(ctx, t, m);
+    if (bill) ctx.exact.set(id, bill);
+  }
+  for (const { t, id } of fresh) items.push(classify(ctx, id, t));
   const dates = items.map((x) => x.txn.date).sort();
   return { items, alreadyImported, pending, skippedRows: parsed.skippedRows, from: dates[0], to: dates[dates.length - 1], account: parsed.account };
 }
@@ -404,6 +449,7 @@ export function markAsBill(d: AppData, txnId: string, bill: string | RecurringIt
   clearEntries(d, t);
   t.how = `bill:${b.name}`;
   t.billId = b.id;
+  t.billOk = true;
   delete t.maybeSameAs;
   delete t.billGuess;
   const extra = opts.extraTo && !opts.updateAmount ? round2(amount - planned) : 0;
@@ -485,6 +531,7 @@ export function reviewAgain(d: AppData, txnId: string) {
   t.status = 'review';
   t.how = '';
   delete t.billId;
+  delete t.billOk;
 }
 
 /** A store rule you set on the Bank import page ('learn' removes it). */

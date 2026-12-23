@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { fmtMedium, fmtShort, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney } from '../../../engine/money';
-import { removeImport, reviewTxns, setRule } from '../../../engine/bank/importer';
+import { removeImport, reviewAgain, reviewTxns, setRule } from '../../../engine/bank/importer';
+import { billMixups, keepAsBills } from '../../../engine/bank/billDues';
 import { buildModel, learnedStores } from '../../../engine/bank/learn';
 import { describeMerchant } from '../../../engine/bank/merchant';
 import type { MerchantRule } from '../../../engine/types';
@@ -9,7 +10,7 @@ import { openSheet } from '../../../state/sheets';
 import { update, useActive, useStore } from '../../../state/store';
 import { budgetOptions, displayName } from '../../../state/spendingModels';
 import { Sheet } from '../../components/Sheet';
-import { Chip, Note } from '../../components/bits';
+import { Amount, Chip, Note } from '../../components/bits';
 import { openBankImport } from '../../sheets/BankImportSheet';
 import { openReview } from '../../sheets/ReviewSheet';
 import { IconClose, IconFile, IconSearch } from '../../icons';
@@ -53,6 +54,8 @@ export function BankPage() {
     });
   }, [stores, q, data]);
   const last = data.bank.lastImportAt;
+  const mixups = useMemo(() => billMixups(data), [data]);
+  const mixTotal = fmtMoney(mixups.reduce((s, t) => s - t.amount, 0));
   const lastCount = last ? data.bank.txns.filter((t) => t.importedAt === last).length : 0;
 
   return (
@@ -68,6 +71,27 @@ export function BankPage() {
           ? <p className="sub">Last import {fmtMedium(Date.parse(last))}: {lastCount} transaction{lastCount === 1 ? '' : 's'}{data.bank.lastTxnDate ? `, through ${fmtShort(parseISOToMs(data.bank.lastTxnDate))}` : ''}.</p>
           : <p className="sub">No imports yet.</p>}
       </section>
+
+      {mixups.length > 0 && (
+        <section className="card flush">
+          <div className="pad stack">
+            <span className="lbl">Filed as bills by mistake?</span>
+            <p className="sub body">An earlier version of the app filed {mixups.length === 1 ? 'this charge as a bill, but that bill was' : `these ${mixups.length} charges (${mixTotal}) as bills, but those bills were`} already paid or due at another time. {mixups.length === 1 ? "It's" : "They're"} probably spending.</p>
+          </div>
+          <div className="list">
+            {mixups.map((t) => (
+              <div key={t.id} className="row no-lead">
+                <span className="main-col"><span className="title">{t.merchant}</span><span className="sub">{fmtMedium(parseISOToMs(t.date))}</span></span>
+                <span className="trail"><Amount value={-t.amount} /></span>
+              </div>
+            ))}
+          </div>
+          <div className="pad btn-row wrap">
+            <button type="button" className="btn sm" onClick={() => { const ids = mixups.map((t) => t.id); update((d) => { for (const id of ids) reviewAgain(d, id); }, { real: true, undo: `${ids.length} moved to To review` }); openReview(); }}>Pick budgets</button>
+            <button type="button" className="btn ghost sm" onClick={() => { const ids = mixups.map((t) => t.id); update((d) => keepAsBills(d, ids), { real: true, undo: 'Kept as bills' }); }}>{mixups.length === 1 ? "It's a bill" : "They're bills"}</button>
+          </div>
+        </section>
+      )}
 
       <Note tone="info">Nothing gets counted twice. Earlier imports are recognized, the same purchase in a CSV and a QFX is matched, purchases you logged by hand are linked instead of added, and pending charges wait until they post.</Note>
 

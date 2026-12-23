@@ -1,14 +1,16 @@
 import { useMemo } from 'react';
-import { fmtShort } from '../../../engine/dates';
+import { fmtMedium, fmtShort, parseISOToMs } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { loanOutlook } from '../../../engine/loans';
 import { describeRule } from '../../../engine/schedule';
+import { currentPause } from '../../../engine/pause';
+import { acceptPrice, priceChecks } from '../../../engine/bank/billDues';
 import { payAccountOf, type AppData, type BillsSort, type PayAccount, type RecurringItem } from '../../../engine/types';
 import { navigate } from '../../../app/router';
 import { currentPeriod } from '../../../state/models';
 import { update, useActive } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
-import { Amount, BillTags, Chip, Note } from '../../components/bits';
+import { Amount, BillTags, Note } from '../../components/bits';
 import { Select } from '../../components/controls';
 import { IconChevronRight, IconEnvelope, IconPlus, IconReceipt } from '../../icons';
 import { nextOccurrences, openItemEditor } from './ItemEditor';
@@ -55,13 +57,15 @@ function upsert(list: RecurringItem[], item: RecurringItem): RecurringItem[] {
 function ItemRow({ item, next, handle, onOpen, count, today, accounts = [] }: { item: RecurringItem; next?: number; handle: React.ReactNode; onOpen: () => void; count?: number; today: string; accounts?: PayAccount[] }) {
   const times = count != null && count > 1;
   const account = payAccountOf(item, accounts);
+  const pause = currentPause(item, today);
+  const until = pause?.until && (pause.until.slice(0, 4) === today.slice(0, 4) ? fmtShort : fmtMedium)(parseISOToMs(pause.until));
   return (
     <div className={`row ${handle ? 'with-handle' : 'no-lead'}`}>
       {handle}
       <button type="button" className="row-tap" onClick={onOpen}>
         <span className="main-col">
           <span className="title">{item.name || 'Untitled'}</span>
-          <span className="sub">{describeRule(item.rule)} · {nextLabel(next, today)}</span>
+          <span className="sub">{pause && pause.from <= today ? <span className="warn-t">Paused{until ? ` until ${until}` : ''}</span> : <>{describeRule(item.rule)} · {nextLabel(next, today)}</>}</span>
         </span>
         <span className="trail">
           <Amount value={item.amount} />
@@ -128,19 +132,37 @@ export function BillsPage({ sub }: { sub?: string }) {
   useOpenOnRoute(!!sub, '/plan/bills', () => open(target));
 
   const loans = data.debts.filter((d) => d.balance > 0);
+  const prices = priceChecks(data, today);
 
   return (
     <div className="page page-narrow">
       <PlanHeader title="Bills" action={<button type="button" className="btn sm" onClick={() => open()}><IconPlus />Add</button>} />
 
       <section className="card">
-        <div className="kv">
+        <dl className="kv">
           <dt>Bills this month</dt><dd>{fmtMoney(billsTotal)}</dd>
           {loansTotal > 0 && <><dt>Loan payments</dt><dd>{fmtMoney(loansTotal)}</dd></>}
           <dt className="strong">Paid from the Bills account</dt><dd>{fmtMoney(round2(billsTotal + loansTotal))}</dd>
-        </div>
+        </dl>
         <p className="sub">Bills are paid from the Bills account. Your paychecks move enough over to cover them, with your cushion on top.</p>
       </section>
+
+      {prices.length > 0 && (
+        <section className="card flush">
+          <div className="pad"><span className="lbl">Costs more than planned</span></div>
+          <div className="list">
+            {prices.map((p) => (
+              <div key={p.bill.id} className="row no-lead price-row">
+                <span className="main-col"><span className="title">{p.bill.name}</span><span className="sub">Charged {fmtMoney(p.charged)} on {fmtShort(parseISOToMs(p.date))}. Your plan has {fmtMoney(p.planned)}.</span></span>
+                <span className="btn-row wrap">
+                  <button type="button" className="btn sm" onClick={() => update((d) => acceptPrice(d, p.bill.id, p.charged, true), { undo: `${p.bill.name} is now ${fmtMoney(p.charged)}` })}>Change to {fmtMoney(p.charged)}</button>
+                  <button type="button" className="btn ghost sm" onClick={() => update((d) => acceptPrice(d, p.bill.id, p.charged, false), { undo: `${p.bill.name} stays ${fmtMoney(p.planned)}` })}>Keep {fmtMoney(p.planned)}</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {data.bills.length === 0 ? (
         <section className="card">
@@ -222,11 +244,11 @@ export function BudgetsPage({ sub }: { sub?: string }) {
       <PlanHeader title="Spending budgets" action={<button type="button" className="btn sm" onClick={() => open()}><IconPlus />Add</button>} />
       <section className="card">
         {pay ? (
-          <div className="kv">
+          <dl className="kv">
             <dt>Spending money this pay period</dt><dd>{fmtMoney(pay.spending)}</dd>
             <dt>Budgeted</dt><dd>{fmtMoney(pay.planned)}</dd>
             <dt className="strong">Unassigned</dt><dd className={pay.free < 0 ? 'bad-t' : ''}>{fmtMoney(pay.free)}</dd>
-          </div>
+          </dl>
         ) : null}
         {pay && pay.free < -0.004 && <Note tone="warn">Budgets add up to {fmtMoney(-pay.free)} more than this pay period's {fmtMoney(pay.spending)} spending money.</Note>}
         <p className="sub">Budgets are planned costs like groceries and gas. They come out of your spending money, never the Bills account. Whatever isn't budgeted shows as Unassigned.</p>
@@ -244,11 +266,9 @@ export function BudgetsPage({ sub }: { sub?: string }) {
           {list.length > 1 && <p className="sub pad">Drag the dots to reorder. The order is used on the Spending screen.</p>}
         </section>
       )}
-      {pay && pay.free < 0 && <Note tone="warn">Your budgets add up to more than this pay period's spending money by {fmtMoney(-pay.free)}.</Note>}
       <button type="button" className="row no-lead card tap" onClick={() => navigate('/spending')}>
         <span className="main-col"><span className="title">See spending</span><span className="sub">What's left in each budget</span></span>
-        <span className="trail"><Chip>Spending</Chip></span>
-        <IconChevronRight />
+        <span className="trail go"><IconChevronRight /></span>
       </button>
     </div>
   );

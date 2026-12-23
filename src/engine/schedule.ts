@@ -9,6 +9,7 @@ import {
 } from './dates';
 import { clampInt, round2 } from './money';
 import type { DateChange, PaydayAmount, PaydayMove, PaySchedule, RecurringItem, Rule, Settings } from './types';
+import { cleanPauses, inPause } from './pause';
 import { occurrenceAmount } from './variableBills';
 
 export interface Occ { id: string; name: string; amount: number; debtId?: string }
@@ -243,7 +244,9 @@ export function occurrencesForMonth(monthKey: MonthKey, items: RecurringItem[], 
     if (debtId) base.debtId = debtId;
     // A variable bill's due date with its own amount gets that amount; every other one uses the bill's amount.
     const hasOwn = !!b && b.amountType === 'variable' && !!b.overrides;
+    const pauses = b?.pauses ? cleanPauses(b.pauses) : undefined;
     const addOcc = (ms: number) => {
+      if (pauses && Number.isFinite(ms) && inPause(pauses, isoDate(ms))) return;
       if (!hasOwn) { addAt(ms, base); return; }
       const own = Number.isFinite(ms) ? occurrenceAmount(b, isoDate(ms)) : undefined;
       addAt(ms, own == null ? base : { ...base, amount: own });

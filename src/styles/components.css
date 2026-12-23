@@ -117,6 +117,8 @@ button.row:active { background: var(--surface-2); }
 .row .title-wrap { font-weight: 750; }
 .row .trail { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
 .row .trail .sub { font-size: 11.5px; }
+.row .trail.go svg { width: 16px; height: 16px; color: var(--faint); }
+.row.price-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 /* Secondary text under an amount that also carries a bill's payment-method letter, side by side on one line. */
 .row .trail .trail-meta { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 /* A bill's payment method: a bare colored letter, no container. Green A = Autopay, gold M = Manual. */
@@ -129,7 +131,8 @@ button.row:active { background: var(--surface-2); }
 .tag-sep { color: var(--muted); }
 .row.is-pay { background: color-mix(in oklab, var(--save) 7%, transparent); }
 .row.is-low { background: color-mix(in oklab, var(--warn) 7%, transparent); }
-.row.is-past { opacity: .62; }
+.row.is-past, .row.is-past .title, .row.is-past .amt:not(.pos, .bad) { color: var(--muted); }
+.row.is-past .icon-badge { opacity: .65; }
 
 .datebadge { width: 36px; text-align: center; line-height: 1.05; }
 .datebadge .dow { display: block; font-size: 9.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -224,6 +227,13 @@ button.row:active { background: var(--surface-2); }
 .btn.sm { height: 34px; padding: 0 12px; border-radius: 11px; font-size: 12.5px; }
 .link-btn { color: var(--brass); font-weight: 800; font-size: var(--fs-sm); white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
 .link-btn svg { width: 14px; height: 14px; }
+/* Small links and buttons take taps a little outside their edges, up to a fingertip's size. */
+.link-btn, .btn.sm, .tap-text, .today-amt { position: relative; }
+.link-btn::after, .btn.sm::after, .cp.with-x button::after, .tap-text::after, .today-amt::after { content: ""; position: absolute; }
+.link-btn::after { inset: -13px -8px; }
+.btn.sm::after { inset: -5px 0; }
+.tap-text::after, .today-amt::after { inset: -9px 0; }
+.cp.with-x button::after { inset: -12px; }
 
 .icon-btn {
   width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
@@ -242,7 +252,8 @@ button.row:active { background: var(--surface-2); }
   transition: background-color var(--dur-2) var(--ease-out), color var(--dur-2);
 }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
-.seg.sm button { height: 28px; font-size: 11.5px; }
+.seg.sm button { height: 28px; font-size: 11.5px; position: relative; }
+.seg.sm button::after { content: ""; position: absolute; inset: -8px 0; }
 
 .switch {
   position: relative; width: 46px; height: 28px; border-radius: 999px; flex-shrink: 0;
@@ -261,7 +272,7 @@ button.row:active { background: var(--surface-2); }
 
 /* ---------- Fields ---------- */
 .fields { display: grid; gap: 12px; }
-.fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fields.two { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .field { display: grid; gap: 6px; min-width: 0; }
 .field > span.lbl { padding-left: 2px; }
 .field .hint { font-size: 11.5px; color: var(--muted); font-weight: 600; padding-left: 2px; }
@@ -289,6 +300,8 @@ button.row:active { background: var(--surface-2); }
 .money-input { position: relative; }
 .money-input > span { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); font-weight: 800; pointer-events: none; }
 .money-input > .input { padding-left: 27px; }
+.money-input.percent > span { left: auto; right: 13px; }
+.money-input.percent > .input { padding-left: 13px; padding-right: 30px; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 46px; }
 .field-row .grow .t { font-weight: 750; }
 

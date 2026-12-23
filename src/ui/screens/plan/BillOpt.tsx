@@ -428,7 +428,7 @@ function PendingCard({ pending }: { pending: ReturnType<typeof pendingSwitches> 
 function DueDatesCard({ items }: { items: OptItem[] }) {
   const can = items.filter((i) => i.movable);
   const fixed = items.filter((i) => !i.movable);
-  const reasonText = (i: OptItem) => i.reason === 'fixed' ? "Can't change" : i.reason === 'not-monthly' ? 'Not monthly' : i.reason === 'changing' ? `Switching ${i.changingOn ? shortIso(i.changingOn) : ''}` : 'No days allowed';
+  const reasonText = (i: OptItem) => i.reason === 'fixed' ? "Can't change" : i.reason === 'not-monthly' ? 'Not monthly' : i.reason === 'changing' ? `Switching ${i.changingOn ? shortIso(i.changingOn) : ''}` : i.reason === 'paused' ? 'Paused' : 'No days allowed';
   const byDay = (a: OptItem, b: OptItem) => (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name);
   return (
     <Disclosure title="Due dates you can change" sub={`${can.length} can move · ${fixed.length} stay put`}>

@@ -51,15 +51,9 @@
 .inline-add { display: flex; gap: 8px; align-items: center; }
 .inline-add .input { flex: 1; min-width: 0; }
 .cp.with-x { display: inline-flex; align-items: center; gap: 6px; padding-right: 6px; }
-.cp.with-x button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; color: var(--muted); }
+.cp.with-x button { position: relative; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; color: var(--muted); }
 .cp.with-x button:hover { background: var(--surface-3); color: var(--text); }
 .cp.with-x svg { width: 12px; height: 12px; }
-.split-grid { display: grid; grid-template-columns: minmax(0, 1fr) 92px 92px; gap: 8px 10px; align-items: center; }
-.split-grid .lbl { text-align: center; }
-.split-grid > .sub:not(:first-of-type) { text-align: center; }
-.pct-input { position: relative; display: block; }
-.pct-input .input { padding-right: 26px; text-align: right; }
-.pct-input > span[aria-hidden] { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-weight: 750; pointer-events: none; }
 
 /* Savings */
 .group + .group { border-top: 1px solid var(--line); }

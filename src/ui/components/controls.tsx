@@ -27,7 +27,7 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 }
 
 /** Money input that accepts "$1,234.50"; reports NaN while empty or invalid. */
-export function MoneyInput({ id, value, onChange, placeholder = '0.00', autoFocus, allowNegative }: { id?: string; value: number | null; onChange: (v: number) => void; placeholder?: string; autoFocus?: boolean; allowNegative?: boolean }) {
+export function MoneyInput({ id, value, onChange, placeholder = '0.00', autoFocus, allowNegative, percent }: { id?: string; value: number | null; onChange: (v: number) => void; placeholder?: string; autoFocus?: boolean; allowNegative?: boolean; percent?: boolean }) {
   const [text, setText] = useState(value == null || !Number.isFinite(value) ? '' : round2(value).toFixed(2));
   useEffect(() => {
     const parsed = parseMoneyInput(text);
@@ -36,8 +36,8 @@ export function MoneyInput({ id, value, onChange, placeholder = '0.00', autoFocu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
-    <div className="money-input">
-      <span aria-hidden="true">$</span>
+    <div className={`money-input ${percent ? 'percent' : ''}`.trim()}>
+      <span aria-hidden="true">{percent ? '%' : '$'}</span>
       <input id={id} className="input" inputMode="decimal" autoComplete="off" placeholder={placeholder} value={text} data-autofocus={autoFocus ? '' : undefined}
         onChange={(e) => {
           const t = allowNegative ? e.target.value.replace(/[^0-9.,$\-]/g, '') : e.target.value.replace(/[^0-9.,$]/g, '');

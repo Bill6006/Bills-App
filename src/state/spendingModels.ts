@@ -101,11 +101,35 @@ export function availableOn(engine: PlanEngine, iso: IsoDate): Map<string, numbe
 export interface HistoryGroup { key: string; title: string; startMs: number; endMs: number; total: number; entries: SpendEntry[] }
 
 /** All logs grouped by pay period, newest first; optional case-insensitive search on note or budget. */
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/** What a search finds in History: words in the note or budget, an amount ("45.10", "$45", "1,200") or a date ("dec 10", "12/10"). */
+export function historyMatch(query: string): (e: { note: string; amount: number; date: string }, budget: string) => boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return () => true;
+  const tests: Array<(e: { amount: number; date: string }) => boolean> = [];
+  const num = q.replace(/[,\s]/g, '');
+  if (/^\$\d*\.?\d*$/.test(num) && num.length > 1) {
+    // With a dollar sign: that amount, or that many whole dollars.
+    const n = num.slice(1);
+    tests.push((e) => { const a = Math.abs(e.amount).toFixed(2); return n.includes('.') ? a.startsWith(n) : a.split('.')[0] === n; });
+  } else if (/^\d*\.?\d+$|^\d+\.$/.test(num)) tests.push((e) => Math.abs(e.amount).toFixed(2).includes(num));
+  const word = /^([a-z]{3,9})\.?(?:\s+(\d{1,2}))?(?:,?\s+(\d{4}))?$/.exec(q);
+  const slash = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?$/.exec(q);
+  const month = word ? MONTHS.findIndex((m) => m.startsWith(word[1])) + 1 : slash ? Number(slash[1]) : 0;
+  if (month) {
+    const day = Number((word ?? slash)![2] || 0), y = (word ?? slash)![3], year = y ? (y.length === 2 ? `20${y}` : y) : '';
+    tests.push((e) => Number(e.date.slice(5, 7)) === month && (!day || Number(e.date.slice(8, 10)) === day) && (!year || e.date.startsWith(year)));
+  }
+  if (/^\d{4}-\d{2}(-\d{2})?$/.test(q)) tests.push((e) => e.date.startsWith(q));
+  return (e, budget) => e.note.toLowerCase().includes(q) || budget.toLowerCase().includes(q) || tests.some((t) => t(e));
+}
+
 export function historyGroups(engine: PlanEngine, query: string): HistoryGroup[] {
   const data = engine.data;
-  const q = query.trim().toLowerCase();
+  const match = historyMatch(query);
   const list = data.spendEntries
-    .filter((e) => !q || e.note.toLowerCase().includes(q) || displayName(data, e.extraId, e.extraName).toLowerCase().includes(q) || String(Math.abs(e.amount)).includes(q))
+    .filter((e) => match(e, displayName(data, e.extraId, e.extraName)))
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const groups = new Map<string, HistoryGroup>();
   const periodCache = new Map<string, Period>();

@@ -5,6 +5,7 @@ import { validDateChange } from '../engine/schedule';
 import { validDueChange } from '../engine/loans';
 import { DEFAULT_PAY, DEFAULT_PREFS, defaultPayAccounts, makeDefaultData } from './defaults';
 import { cleanVariable } from '../engine/variableBills';
+import { cleanPauses } from '../engine/pause';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -82,8 +83,8 @@ export function upgradeData(raw: unknown, today: IsoDate): AppData {
   // type and one-time amounts only when they make sense.
   const bills = recs<AppData['bills'][number]>(r.bills).map((raw) => {
     if (!isObj(raw)) return raw;
-    // A due-date change and Bill Optimization limits stay only when they're usable.
-    const b = keepIf(keepIf(cleanVariable(raw) as AppData['bills'][number] & Obj, 'dateChange', validDateChange(raw.dateChange) ?? undefined), 'dueFlex', cleanFlex(raw.dueFlex));
+    // A due-date change, Bill Optimization limits and pauses stay only when they're usable.
+    const b = keepIf(keepIf(keepIf(cleanVariable(raw) as AppData['bills'][number] & Obj, 'dateChange', validDateChange(raw.dateChange) ?? undefined), 'dueFlex', cleanFlex(raw.dueFlex)), 'pauses', cleanPauses(raw.pauses));
     const badMethod = 'payMethod' in b && !isPayMethod(b.payMethod);
     const badAccount = 'payAccount' in b && !(typeof b.payAccount === 'string' && b.payAccount);
     if (!badMethod && !badAccount) return b;

@@ -22,8 +22,8 @@ function sampleData(): AppData {
   ];
   d.order.extras = d.extras.map((x) => x.id);
   d.bills = [
-    { id: 'b1', name: 'Netflix', amount: 9.84, rule: { type: 'monthly_dom', dom: 6 } },
-    { id: 'b2', name: 'Rent', amount: 795, rule: { type: 'monthly_dom', dom: 1 } },
+    { id: 'b1', name: 'Netflix', amount: 12.34, rule: { type: 'monthly_dom', dom: 6 } },
+    { id: 'b2', name: 'Rent', amount: 640, rule: { type: 'monthly_dom', dom: 3 } },
   ];
   let n = 0;
   const log = (extraId: string, amount: number, note: string, date = '2026-10-01'): SpendEntry => ({
@@ -50,7 +50,7 @@ DEBIT,11/03/2026,"TACO BELL #031234",-12.48,DEBIT_CARD,1301.26,,
 DEBIT,11/02/2026,"RACETRAC 2210 DECATUR GA",-11.50,DEBIT_CARD,1313.74,,
 CREDIT,11/01/2026,"ACME CORP PAYROLL PPD ID: 123",2000.00,ACH_CREDIT,1325.24,,
 DEBIT,11/01/2026,"ONLINE TRANSFER TO SAV XXXX9911",-225.00,ACCT_XFER,-674.76,,
-DEBIT,11/06/2026,"NETFLIX.COM",-9.84,DEBIT_CARD,-449.76,,
+DEBIT,11/06/2026,"NETFLIX.COM",-12.34,DEBIT_CARD,-449.76,,
 DEBIT,11/05/2026,"CAPITAL ONE AUTOPAY PYMT",-150.00,ACH_DEBIT,-439.92,,
 DEBIT,11/02/2026,"STARBUCKS STORE 0412",-3.83,DEBIT_CARD,-289.92,,
 DEBIT,11/02/2026,"STARBUCKS STORE 0412",-3.83,DEBIT_CARD,-286.09,,

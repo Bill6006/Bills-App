@@ -8,10 +8,12 @@ import {
 import { fmtMoney, round2 } from '../engine/money';
 import { debtSummary, lastPaymentDate, loanOutlook, missedDueDates, payoffMonth, payoffSchedule, type DebtSummary } from '../engine/loans';
 import type { MonthPlan, PlanEngine, PlanRow } from '../engine/plan';
+import type { BankData } from '../engine/types';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex, type MinimumInfo } from '../engine/pocket';
 import { nextPeriod, periodForDate, periodSpendingLimit, snapshotForRange, type Period, type Snapshot } from '../engine/spending';
 import { spendTotals, type SpendTotals } from './spendingModels';
 import { getPaydaysForPay, occurrencesForMonth, paydayAmountInfo, paydayMoveTo } from '../engine/schedule';
+import { billMixups, priceChecks } from '../engine/bank/billDues';
 
 export interface PaydayInfo {
   ms: number;
@@ -286,6 +288,24 @@ export function homeModel(engine: PlanEngine): HomeModel {
 
 const monthName = (mk: MonthKey) => monthLong(parseMonthKey(mk).m);
 
+/** A statement comes once a month, and the next one is ready a few days after it closes. */
+const STATEMENT_DAYS = 34;
+/**
+ * When to import again. After a PDF statement: once the next one should be out. After a download (CSV, QFX, OFX):
+ * after 8 days, since those are available any time.
+ */
+export function importReminder(bank: BankData, todayMs: number): string | null {
+  const last = bank.lastImportAt ? Date.parse(bank.lastImportAt) : NaN;
+  if (!Number.isFinite(last)) return null;
+  const days = Math.floor((todayMs - last) / 86400000);
+  const imported = bank.txns.filter((t) => t.importedAt === bank.lastImportAt);
+  if (imported.length > 0 && imported.every((t) => t.id.startsWith('pdf:'))) {
+    const through = bank.lastTxnDate ? parseISOToMs(bank.lastTxnDate) : last;
+    return days > 3 && todayMs - through > STATEMENT_DAYS * 86400000 ? 'Your next bank statement should be ready. Import it so "left to spend" stays right.' : null;
+  }
+  return todayMs - last > 8 * 86400000 ? `Your last bank import was ${days} days ago. Import again so "left to spend" stays right.` : null;
+}
+
 export function alertsFor(engine: PlanEngine): Alert[] {
   const today = engine.today();
   const todayMs = parseISOToMs(today);
@@ -337,10 +357,15 @@ export function alertsFor(engine: PlanEngine): Alert[] {
   const data = engine.data;
   const toReview = data.bank.txns.filter((t) => t.status === 'review').length;
   if (toReview) out.push({ id: 'bank-review', tone: 'info', text: `${toReview} imported purchase${toReview === 1 ? ' needs' : 's need'} a budget.`, action: { label: 'Review', to: '/spending/review' } });
-  const lastImport = data.bank.lastImportAt ? Date.parse(data.bank.lastImportAt) : NaN;
-  if (Number.isFinite(lastImport) && todayMs - lastImport > 8 * 86400000) {
-    out.push({ id: 'bank-import', tone: 'info', text: `Your last bank import was ${Math.floor((todayMs - lastImport) / 86400000)} days ago. Import again so "left to spend" stays right.`, action: { label: 'Import', to: '/spending/import' } });
+  const mixups = billMixups(data).length;
+  if (mixups) out.push({ id: 'bank-mixups', tone: 'info', text: `${mixups} bank charge${mixups === 1 ? ' was' : 's were'} filed as ${mixups === 1 ? 'a bill' : 'bills'} but look${mixups === 1 ? 's' : ''} like spending.`, action: { label: 'Look', to: '/plan/bank' } });
+  const prices = priceChecks(data, today);
+  if (prices.length) {
+    const f = prices[0];
+    out.push({ id: 'bill-prices', tone: 'info', text: prices.length === 1 ? `${f.bill.name} charged ${fmtMoney(f.charged)}, ${fmtMoney(round2(f.charged - f.planned))} more than planned.` : `${prices.length} bills cost more than planned: ${prices.map((p) => p.bill.name).join(', ')}.`, action: { label: 'Look', to: '/plan/bills' } });
   }
+  const due = importReminder(data.bank, todayMs);
+  if (due) out.push({ id: 'bank-import', tone: 'info', text: due, action: { label: 'Import', to: '/spending/import' } });
   const hasData = data.bills.length || data.debts.length || data.spendEntries.length;
   const last = data.meta.lastBackupAt ? Date.parse(data.meta.lastBackupAt) : NaN;
   if (hasData && (!Number.isFinite(last) || todayMs - last > 14 * 86400000)) {

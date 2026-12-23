@@ -65,7 +65,7 @@ function headingParts(words: string[]): number[] | null {
 
 /**
  * pdf.js joins text that sits close on a line into one piece, so two columns can arrive together
- * ("$22.49 10/25/2026", "AMOUNT SETTLEMENT DATE"). Splits values and headings back apart, placing each part
+ * ("$12.34 10/05/2026", "AMOUNT SETTLEMENT DATE"). Splits values and headings back apart, placing each part
  * by its share of the text's width.
  */
 function splitItem(it: PdfItem): PdfItem[] {

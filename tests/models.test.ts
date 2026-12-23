@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importV117 } from '../src/data/importV117';
 import { PlanEngine } from '../src/engine/plan';
-import { ALL_FIXES } from '../src/engine/types';
+import { ALL_FIXES, type AppData } from '../src/engine/types';
 import { isoDate } from '../src/engine/dates';
-import { homeModel, monthDetails, timelineModel } from '../src/state/models';
+import { homeModel, importReminder, monthDetails, timelineModel } from '../src/state/models';
+import { historyMatch } from '../src/state/spendingModels';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const raw = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'sample-biweekly.v117.json'), 'utf8'));
@@ -161,5 +162,40 @@ describe('extra income in the Timeline', async () => {
     expect(eng.plan('2026-11').otherIncomeTotal).toBe(145.5);
     // Home's Coming up is unchanged: income rows are only in the Timeline.
     expect(homeModel(eng).comingUp.some((e) => e.kind === 'income')).toBe(false);
+  });
+});
+
+describe('the import reminder', () => {
+  const bank = (id: string, lastImportAt: string, lastTxnDate: string) => ({ lastImportAt, lastTxnDate, txns: [{ id, importedAt: lastImportAt }] }) as unknown as AppData['bank'];
+  const on = (b: AppData['bank'], iso: string) => importReminder(b, Date.parse(iso));
+  it('waits for the next monthly statement after a PDF', () => {
+    const pdf = bank('pdf:x:0', '2026-12-02T15:00:00Z', '2026-11-28');
+    expect(on(pdf, '2026-12-20')).toBeNull();
+    expect(on(pdf, '2027-01-02')).toMatch(/next bank statement/);
+  });
+  it('comes 8 days after a download, and never before a first import', () => {
+    const csv = bank('csv:x:0', '2026-12-02T15:00:00Z', '2026-12-01');
+    expect(on(csv, '2026-12-09')).toBeNull();
+    expect(on(csv, '2026-12-13')).toMatch(/10 days ago/);
+    expect(on({ txns: [] } as unknown as AppData['bank'], '2026-12-13')).toBeNull();
+  });
+});
+
+describe('searching History', () => {
+  const e = { note: 'Kroger run', amount: 45.1, date: '2026-12-10' };
+  const finds = (q: string, x = e) => historyMatch(q)(x, 'Groceries');
+  it('finds amounts the way they are shown', () => {
+    for (const q of ['45.10', '45.1', '$45', '$45.10', '45']) expect(finds(q), q).toBe(true);
+    for (const q of ['45.11', '$4', '$5', '$145']) expect(finds(q), q).toBe(false);
+    expect(finds('1,200', { ...e, amount: 1200 })).toBe(true);
+    expect(finds('$1,200.50', { ...e, amount: -1200.5 })).toBe(true);
+  });
+  it('finds dates', () => {
+    for (const q of ['dec 10', 'December', 'Dec 10, 2026', '12/10', '12/10/26', '2026-12-10', '2026-12']) expect(finds(q), q).toBe(true);
+    for (const q of ['dec 1', 'nov 10', 'dec 10 2025', '12/11', '10/12']) expect(finds(q), q).toBe(false);
+  });
+  it('still finds words, and shows everything without a search', () => {
+    for (const q of ['kroger', 'grocer', '', '  ']) expect(finds(q), q).toBe(true);
+    expect(finds('walmart')).toBe(false);
   });
 });

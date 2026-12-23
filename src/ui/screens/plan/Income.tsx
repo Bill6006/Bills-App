@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { addMonthsKey, fmtDow, fmtShort, isValidIso, parseISOToMs, type IsoDate } from '../../../engine/dates';
-import { clampInt, clampPct, fmtMoney, round2 } from '../../../engine/money';
+import { clampInt, fmtMoney, round2 } from '../../../engine/money';
 import { getPaydaysForMonth, describeRule } from '../../../engine/schedule';
-import type { PayFrequency, PaySchedule, RecurringItem, Settings, TransferSplit } from '../../../engine/types';
+import type { PayFrequency, PaySchedule, RecurringItem, Settings } from '../../../engine/types';
 import { DEFAULT_PAY } from '../../../data/defaults';
 import { activeData, update, useActive, useStore } from '../../../state/store';
 import { useEngine } from '../../../state/useEngine';
@@ -121,44 +121,6 @@ function PayEditor({ pay, onChange, today, label }: { pay: PaySchedule; onChange
   );
 }
 
-function SplitEditor({ split, hasPay2, hasOther, onChange }: { split: TransferSplit; hasPay2: boolean; hasOther: boolean; onChange: (s: TransferSplit) => void }) {
-  const set = (patch: Partial<TransferSplit>) => {
-    const n = { ...split, ...patch };
-    for (const k of Object.keys(n) as Array<keyof TransferSplit>) n[k] = clampPct(n[k]);
-    if (n.pay2BillsPct + n.otherBillsPct > 100) n.otherBillsPct = Math.max(0, 100 - n.pay2BillsPct);
-    if (n.pay2SavingsPct + n.otherSavingsPct > 100) n.otherSavingsPct = Math.max(0, 100 - n.pay2SavingsPct);
-    onChange(n);
-  };
-  const rest = (a: number, b: number) => Math.max(0, 100 - (hasPay2 ? a : 0) - (hasOther ? b : 0));
-  return (
-    <div className="stack">
-      <p className="sub">On paydays with more than one source, this decides which source each transfer comes out of. It doesn't change the amounts.</p>
-      <div className="split-grid">
-        <span />
-        <span className="lbl">To Bills</span>
-        <span className="lbl">To Savings</span>
-        {hasPay2 && <>
-          <span className="strong">From paycheck 2</span>
-          <PctInput value={split.pay2BillsPct} onChange={(v) => set({ pay2BillsPct: v })} label="Bills transfer from paycheck 2, percent" />
-          <PctInput value={split.pay2SavingsPct} onChange={(v) => set({ pay2SavingsPct: v })} label="Savings transfer from paycheck 2, percent" />
-        </>}
-        {hasOther && <>
-          <span className="strong">From extra income</span>
-          <PctInput value={split.otherBillsPct} onChange={(v) => set({ otherBillsPct: v })} label="Bills transfer from extra income, percent" />
-          <PctInput value={split.otherSavingsPct} onChange={(v) => set({ otherSavingsPct: v })} label="Savings transfer from extra income, percent" />
-        </>}
-        <span className="sub">From paycheck 1</span>
-        <span className="sub">{rest(split.pay2BillsPct, split.otherBillsPct)}%</span>
-        <span className="sub">{rest(split.pay2SavingsPct, split.otherSavingsPct)}%</span>
-      </div>
-    </div>
-  );
-}
-
-function PctInput({ value, onChange, label }: { value: number; onChange: (v: number) => void; label: string }) {
-  return <span className="pct-input"><NumberInput value={value} min={0} max={100} onChange={onChange} /><span aria-hidden="true">%</span><span className="sr-only">{label}</span></span>;
-}
-
 export function IncomePage({ sub }: { sub?: string }) {
   const data = useActive();
   const engine = useEngine();
@@ -190,11 +152,11 @@ export function IncomePage({ sub }: { sub?: string }) {
       <PlanHeader title="Income" />
 
       <section className="card">
-        <div className="kv">
+        <dl className="kv">
           <dt>Paydays this month</dt><dd>{plan.paydays.length}</dd>
           <dt>Paychecks this month</dt><dd>{fmtMoney(monthTotal)}</dd>
           {plan.otherIncomeTotal > 0 && <><dt>Extra income this month</dt><dd>{fmtMoney(plan.otherIncomeTotal)}</dd></>}
-        </div>
+        </dl>
         {upcoming.length > 0 && <p className="sub">Coming up: {upcoming.map((ms) => fmtShort(ms)).join(' · ')}</p>}
       </section>
 
@@ -235,13 +197,6 @@ export function IncomePage({ sub }: { sub?: string }) {
           <div className="pad"><div className="empty"><IconDollar /><div className="t-sm">Bonuses, side gigs or refunds. Each one is added to the paycheck of the pay period it lands in, so that pay period has more spending money.</div></div></div>
         )}
       </section>
-
-      {(s.pay2 || s.otherIncomes.length > 0) && (
-        <section className="card">
-          <span className="lbl">Where transfers come from</span>
-          <SplitEditor split={s.transferSplit} hasPay2={!!s.pay2} hasOther={s.otherIncomes.length > 0} onChange={(v) => update((d) => { d.settings.transferSplit = v; })} />
-        </section>
-      )}
     </div>
   );
 }

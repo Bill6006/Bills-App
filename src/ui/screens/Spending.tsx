@@ -104,7 +104,7 @@ export function Spending({ sub }: { sub?: string }) {
         <div className="stack">
           <label className="search">
             <IconSearch />
-            <input className="input" placeholder="Search notes or budgets" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search spending" />
+            <input className="input" placeholder="Search notes, budgets, amounts or dates" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search spending" />
           </label>
           <History engine={engine} query={query} />
         </div>

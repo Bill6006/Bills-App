@@ -32,6 +32,7 @@ import { clampInt, round2 } from './money';
 import { debtBillsForMonth, nextDueFor, nextUnpaidDue, payoffSchedule, scheduledAmount, validDueChange } from './loans';
 import { PlanEngine, reserveFor, transferMath, type MonthPlan } from './plan';
 import { capForPayIndex, pocketBase, pocketMinimumInfo, savingsForPayIndex } from './pocket';
+import { currentPause } from './pause';
 import { getPaydaysForMonth, occurrencesForMonth, validDateChange, type OccMap } from './schedule';
 import { ALL_FIXES, type AppData, type Debt, type DueFlex, type RecurringItem, type Settings } from './types';
 
@@ -50,8 +51,8 @@ export const MIN_GAIN = 10;
 // ---------- bills and loans ----------
 
 export type ItemKind = 'bill' | 'loan';
-/** Why a due date can't be moved: you said so, it doesn't repeat monthly, a switch is under way, or no day is allowed. */
-export type NotMovable = 'fixed' | 'not-monthly' | 'changing' | 'no-days';
+/** Why a due date can't be moved: you said so, it doesn't repeat monthly, a switch is under way, it's paused, or no day is allowed. */
+export type NotMovable = 'fixed' | 'not-monthly' | 'changing' | 'paused' | 'no-days';
 
 export interface OptItem {
   key: string;
@@ -96,7 +97,7 @@ export function optItems(data: AppData, today: IsoDate): OptItem[] {
     const change = validDateChange(b.dateChange);
     const changingOn = change && change.to > today ? change.to : undefined;
     const days = allowedDays(b.dueFlex).filter((d) => d !== day);
-    const reason: NotMovable | undefined = !monthly ? 'not-monthly' : b.dueFlex?.fixed ? 'fixed' : changingOn ? 'changing' : !days.length ? 'no-days' : undefined;
+    const reason: NotMovable | undefined = !monthly ? 'not-monthly' : b.dueFlex?.fixed ? 'fixed' : changingOn ? 'changing' : currentPause(b, today) ? 'paused' : !days.length ? 'no-days' : undefined;
     out.push({ key: itemKey('bill', b.id), kind: 'bill', id: b.id, name: b.name || 'Bill', amount: round2(Number(b.amount) || 0), day, movable: !reason, reason, days, flex: b.dueFlex, changingOn });
   }
   for (const d of data.debts) {

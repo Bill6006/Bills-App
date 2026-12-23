@@ -37,7 +37,12 @@ export interface RecurringItem {
   dateChange?: DateChange;
   /** Bills only: whether Bill Optimization may suggest another due day, and which days the company allows. */
   dueFlex?: DueFlex;
+  /** Bills only: times without payments (a paused subscription), oldest first. See pause.ts. */
+  pauses?: BillPause[];
 }
+
+/** No payments from `from` up to (not including) `until`; without `until`, until it's turned back on. */
+export interface BillPause { from: IsoDate; until?: IsoDate }
 
 /**
  * A confirmed due-date change: payments due before `from` follow `was`; the payment due on `from` is made on `to`
@@ -240,9 +245,11 @@ export interface BankTxn {
   billId?: string;
   /** One of your bills this looks like, though the amount is far from the plan's. */
   billGuess?: { id: string; name: string; amount: number };
+  /** It really is that bill: you said so, or it paid one of the bill's due dates when it was imported. */
+  billOk?: boolean;
 }
 
-/** Bank text you said is one of your bills ("ionos"), so the next charge is recognized. */
+/** Bank text you said is one of your bills ("streambox"), so the next charge is recognized. */
 export interface BillLink { billId: string; text: string; amount: number }
 
 /** Your own rule for a store: always file it in a budget, always ask, or always skip it. */
@@ -285,6 +292,8 @@ export interface BankData {
   lastImportAt?: string;
   /** Latest transaction date seen in an import. */
   lastTxnDate?: IsoDate;
+  /** Bills charged more than planned where you kept your amount: the charge you saw, by bill id. */
+  priceOk?: Record<string, number>;
 }
 
 export type ThemePref = 'system' | 'dark' | 'light';

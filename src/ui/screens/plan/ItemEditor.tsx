@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
-import { addMonthsKey, fmtDow, fmtShort, isValidIso, parseISOToMs, toDateObj, type IsoDate } from '../../../engine/dates';
+import { addMonthsKey, fmtDow, fmtMedium, fmtShort, isValidIso, parseISOToMs, toDateObj, type IsoDate } from '../../../engine/dates';
 import { fmtMoney, round2 } from '../../../engine/money';
 import { newId } from '../../../engine/loans';
 import { describeRule, occurrencesForMonth } from '../../../engine/schedule';
-import { isNamed, payAccountOf, payAccountShort, type PayMethod, type RecurringItem, type Rule, type RuleType, type Settings } from '../../../engine/types';
+import { isNamed, payAccountOf, payAccountShort, type BillPause, type PayMethod, type RecurringItem, type Rule, type RuleType, type Settings } from '../../../engine/types';
 import { openSheet } from '../../../state/sheets';
 import { useActive, useStore } from '../../../state/store';
 import { Sheet } from '../../components/Sheet';
 import { Note, PAY_METHODS } from '../../components/bits';
-import { DateInput, Field, MoneyInput, NumberInput, TextInput } from '../../components/controls';
+import { DateInput, Field, MoneyInput, NumberInput, Switch, TextInput } from '../../components/controls';
 import { IconArrowDown, IconArrowUp, IconClose, IconTrash } from '../../icons';
 import { upcomingOverrides } from '../../../engine/variableBills';
+import { currentPause, withPause } from '../../../engine/pause';
 import { unassignedImpact, withItem } from '../../../state/impact';
 import { ImpactPreview } from '../../components/ImpactPreview';
 
@@ -118,6 +119,10 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
   const switching = kind === 'bill' && item?.dateChange && item.dateChange.to >= today ? item.dateChange : undefined;
   const ruleChanged = !!item && JSON.stringify(item.rule) !== JSON.stringify(rule);
   const keepChange = kind === 'bill' && item?.dateChange && !(switching && ruleChanged) ? item.dateChange : undefined;
+  // Bills only: a pause that's on now or coming up. Finished ones stay with the bill.
+  const [pause, setPause] = useState<BillPause | null>(kind === 'bill' ? currentPause(item, today) ?? null : null);
+  const pauses = kind === 'bill' ? withPause(item, pause, today) : undefined;
+  const pauseOk = !pause?.until || pause.until > pause.from;
   const draft: RecurringItem = {
     id: item?.id ?? newId(kind === 'bill' ? 'b' : kind === 'budget' ? 'x' : 'oi'), name: name.trim() || (kind === 'bill' ? 'Bill' : kind === 'budget' ? 'Budget' : 'Extra income'), amount: round2(amount), rule,
     ...(item?._extraMonth ? { _extraMonth: item._extraMonth } : {}),
@@ -126,16 +131,17 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
     ...(variable ? { amountType: 'variable' as const, ...(Object.keys(overrides).length ? { overrides } : {}) } : {}),
     ...(keepChange ? { dateChange: keepChange } : {}),
     ...(kind === 'bill' && item?.dueFlex ? { dueFlex: item.dueFlex } : {}),
+    ...(pauses ? { pauses } : {}),
   };
-  const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount]); // eslint-disable-line react-hooks/exhaustive-deps
+  const next = useMemo(() => (Number.isFinite(amount) ? nextOccurrences(draft, data.settings, today, 3) : []), [rule, data.settings, today, amount, pause]); // eslint-disable-line react-hooks/exhaustive-deps
   // Live: what this bill, budget or income does to Unassigned in the coming pay periods (hidden until something changes).
   const impact = useMemo(() => {
     if (!Number.isFinite(amount) || amount < 0) return null;
     const sameOwn = JSON.stringify(variable ? overrides : {}) === JSON.stringify(item?.amountType === 'variable' ? item?.overrides ?? {} : {});
-    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule) && sameOwn) return null;
+    if (item && Math.abs(item.amount - round2(amount)) < 0.005 && JSON.stringify(item.rule) === JSON.stringify(rule) && sameOwn && JSON.stringify(item.pauses) === JSON.stringify(pauses)) return null;
     return unassignedImpact(data, withItem(data, kind, draft), today, { skipBudgetId: kind === 'budget' ? draft.id : undefined });
-  }, [data, today, amount, rule, kind, amountType, overrides]); // eslint-disable-line react-hooks/exhaustive-deps
-  const valid = name.trim().length > 0 && Number.isFinite(amount) && amount >= 0 && (rule.type === 'perpay' || rule.type === 'monthly_dom' || rule.type === 'weekly_dow' || isValidIso(rule.anchor || ''));
+  }, [data, today, amount, rule, kind, amountType, overrides, pause]); // eslint-disable-line react-hooks/exhaustive-deps
+  const valid = pauseOk && name.trim().length > 0 && Number.isFinite(amount) && amount >= 0 && (rule.type === 'perpay' || rule.type === 'monthly_dom' || rule.type === 'weekly_dow' || isValidIso(rule.anchor || ''));
   return (
     <Sheet title={item ? c.edit : c.new} onClose={onClose}
       footer={<>
@@ -193,6 +199,22 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
         </div>
       )}
       <div className="field"><span className="lbl">Repeats</span><RulePicker rule={rule} onChange={setRule} today={today} received={kind === 'income'} /></div>
+      {kind === 'bill' && item && (
+        <div className="field">
+          <div className="row-between"><span className="lbl">Pause this bill</span><Switch checked={!!pause} label="Pause this bill" onChange={(on) => setPause(on ? { from: today } : null)} /></div>
+          {pause && (
+            <>
+              <div className="fields two">
+                <Field label="Paused from">{(id) => <DateInput id={id} value={pause.from} onChange={(from) => setPause({ ...pause, from })} />}</Field>
+                <Field label="Starts again">{(id) => <DateInput id={id} value={pause.until ?? ''} min={pause.from} onChange={(until) => setPause({ ...pause, until })} />}</Field>
+              </div>
+              {pauseOk
+                ? <p className="sub">{pause.until ? `No payments are planned until ${fmtMedium(parseISOToMs(pause.until))}.` : 'No payments are planned until you turn it back on.'}{pause.until && <> <button type="button" className="link-btn" onClick={() => setPause({ from: pause.from })}>Clear date</button></>}</p>
+                : <p className="sub bad-t">Pick a day after the pause begins.</p>}
+            </>
+          )}
+        </div>
+      )}
       {switching && (
         <Note tone={ruleChanged ? 'warn' : 'info'}>
           {ruleChanged
@@ -203,7 +225,7 @@ function ItemEditor({ kind, item, initial, onSave, onDelete, onMove, onClose }: 
       <Note tone="info">
         {describeRule(rule)}. {c.note}
         {next.length > 0 && <><br />Next: {next.map((ms) => fmtDow(ms)).join(' · ')}</>}
-        {next.length === 0 && Number.isFinite(amount) && <><br />No upcoming dates.</>}
+        {next.length === 0 && Number.isFinite(amount) && <><br />{pause && !pause.until ? 'Paused, so no upcoming dates.' : 'No upcoming dates.'}</>}
       </Note>
       <ImpactPreview impact={impact} />
       {item && onMove && (

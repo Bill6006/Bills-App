@@ -8,7 +8,7 @@ import { IconAlert, IconCheckCircle, IconInfo } from '../icons';
 export function Money({ value, size = 'md', cents = true, className = '', signed = false }: { value: number; size?: 'sm' | 'md' | 'lg' | 'hero'; cents?: boolean; className?: string; signed?: boolean }) {
   const { whole, cents: c, negative } = moneyParts(value);
   return (
-    <span className={`money ${size === 'hero' ? '' : `m-${size}`} ${negative ? 'neg' : ''} ${className}`} aria-label={signed ? fmtSigned(value) : fmtMoney(value)}>
+    <span role="img" className={`money ${size === 'hero' ? '' : `m-${size}`} ${negative ? 'neg' : ''} ${className}`} aria-label={signed ? fmtSigned(value) : fmtMoney(value)}>
       <span aria-hidden="true">
         {negative ? <span className="sign">{'−'}</span> : signed && value > 0 ? <span className="sign">+</span> : null}
         <span className="cur">$</span>{whole}{cents && <span className="cents">.{c}</span>}

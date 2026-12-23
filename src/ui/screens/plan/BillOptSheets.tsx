@@ -49,6 +49,7 @@ function ConfirmChangeSheet({ change, onClose }: { change: DueDateChange; onClos
   let problem = '';
   if (!item || item.reason === 'not-monthly') problem = 'This bill no longer repeats monthly.';
   else if (item.reason === 'changing') problem = 'A switch for this bill is already under way.';
+  else if (item.reason === 'paused') problem = 'This bill is paused.';
   else if (!isValidIso(from) || !isValidIso(to)) problem = 'Pick both dates.';
   else if (from < today) problem = `Pick a payment that's still due (on or after ${shortIso(today)}).`;
   else if (item.kind === 'bill' && !onDay(from, item.day)) problem = `${shortIso(from)} isn't one of its due dates (the ${dayName(item.day)}).`;

@@ -69,10 +69,10 @@ function LoansList({ openNew }: { openNew: boolean }) {
             <div><span className="lbl">Owed</span><Money value={owed} size="md" /></div>
             <div className="right"><span className="lbl">Debt-free</span><span className="strong big-t">{debtFree === null ? 'Not yet' : debtFree ? fmtMonthLong(debtFree) : '—'}</span></div>
           </div>
-          <div className="kv">
+          <dl className="kv">
             <dt>Monthly payments</dt><dd>{fmtMoney(monthly)}</dd>
             <dt>Interest still to pay</dt><dd>{fmtMoney(interestLeft)}</dd>
-          </div>
+          </dl>
         </section>
       )}
 
@@ -185,12 +185,12 @@ function LoanDetail({ id }: { id: string }) {
         <section className="card">
           <div className="card-head"><span className="lbl">Next payment</span>{o.nextDue && <span className="sub">{fmtDow(parseISOToMs(o.nextDue))}</span>}</div>
           {o.schedule.payments[0] ? (
-            <div className="kv">
+            <dl className="kv">
               <dt>Payment</dt><dd>{fmtMoney(o.schedule.payments[0].amount)}</dd>
               <dt>Interest</dt><dd>{fmtMoney(o.schedule.payments[0].interest)}</dd>
               <dt>Toward the balance</dt><dd>{fmtMoney(o.schedule.payments[0].principal)}</dd>
               <dt>Balance after</dt><dd>{fmtMoney(o.schedule.payments[0].balanceAfter)}</dd>
-            </div>
+            </dl>
           ) : <p className="sub">{scheduledAmount(d) > 0 ? "The payment doesn't cover the interest, so the balance won't go down. Raise the payment to pay it off." : 'No payment is set for this loan.'}</p>}
           {daily && o.nextDue && o.schedule.payments[0] && (
             <p className="sub">Interest is {d.apr}% a year, counted by day: {dailyInterestDays(lastPaymentDate(d) || d.interestStartDate, o.nextDue)} days since {fmtShort(parseISOToMs((lastPaymentDate(d) || d.interestStartDate) as IsoDate))}.</p>
@@ -335,7 +335,7 @@ function LoanEditor({ debt, focusBalance, onClose }: { debt?: Debt; focusBalance
         <Field label="Name">{(id) => <TextInput id={id} value={name} onChange={setName} placeholder="Car loan" autoFocus={!debt} />}</Field>
         <div className="fields two">
           <Field label="Balance today" hint={debt ? 'Change it to match your lender' : undefined}>{(id) => <MoneyInput id={id} value={Number.isFinite(balance) ? balance : null} onChange={setBal} autoFocus={focusBalance} />}</Field>
-          <Field label="Interest rate (APR %)">{(id) => <MoneyInput id={id} value={Number.isFinite(apr) ? apr : null} onChange={setApr} placeholder="0.00" />}</Field>
+          <Field label="Interest rate (APR)">{(id) => <MoneyInput id={id} value={Number.isFinite(apr) ? apr : null} onChange={setApr} percent />}</Field>
         </div>
         <div className="fields two">
           <Field label="Monthly payment">{(id) => <MoneyInput id={id} value={Number.isFinite(minPay) ? minPay : null} onChange={setMin} />}</Field>

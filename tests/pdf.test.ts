@@ -36,22 +36,22 @@ const CARD_STATEMENT: T[][] = [
     [28.5, 397.4, 9, 'Payments'],
     ...head(379.5, PAY),
     ...row(362.7, PAY, '9/30/2026', 'Card Payment from Secured Account', 'Payment', '-$500.00'),
-    ...row(346.6, PAY, '9/29/2026', 'Store Refund Co', 'Refund', '-$12.00', 'STORE REFUND CO #12 SOMEWHERE TNUS'),
+    ...row(346.6, PAY, '9/29/2026', 'Store Refund Co', 'Refund', '-$12.00', 'STORE REFUND CO #12 SOMEWHERE TXUS'),
     [31.5, 319.7, 7.2, 'TOTAL FOR THIS PERIOD:'], [161.2, 319.7, 7.2, '-$512.00'],
     [28.5, 291, 9, 'Transactions'],
     ...head(273, TXN),
-    ...row(256.3, TXN, '10/25/2026', 'Kroger', 'Purchase', '$40.00', 'KROGER #123 ANYTOWN TNUS'),
-    ...row(230, TXN, '10/24/2026', 'Shell Oil', 'Purchase', '$35.10', 'SHELL OIL 57444 ANYTOWN TNUS'),
-    ...row(203.6, TXN, '10/20/2026', 'Taco Bell', 'Purchase', '$9.99', 'TACO BELL #999 ANYTOWN TNUS'),
+    ...row(256.3, TXN, '10/25/2026', 'Kroger', 'Purchase', '$40.00', 'KROGER #123 ANYTOWN TXUS'),
+    ...row(230, TXN, '10/24/2026', 'Shell Oil', 'Purchase', '$35.10', 'SHELL OIL 57444 ANYTOWN TXUS'),
+    ...row(203.6, TXN, '10/20/2026', 'Taco Bell', 'Purchase', '$9.99', 'TACO BELL #999 ANYTOWN TXUS'),
     [269.2, 10.2, 10, 'Page 1 of 3'],
   ],
   [
-    ...row(802.4, TXN, '10/18/2026', 'Cash Advance - Out Of Network Atm Withdrawal', 'ATM Withdrawal', '$20.00', 'SOME ATM 1 MAIN ST ANYTOWN TNUS'),
-    ...row(776, TXN, '10/02/2026', "Abc*Gold's Gym Anytown", 'Purchase', '$7.00', "ABC*GOLD'S GYM ANYTOWN 555-5555555 TNUS"),
+    ...row(802.4, TXN, '10/18/2026', 'Cash Advance - Out Of Network Atm Withdrawal', 'ATM Withdrawal', '$20.00', 'SOME ATM 1 MAIN ST ANYTOWN TXUS'),
+    ...row(776, TXN, '10/02/2026', "Abc*Pine's Gym Anytown", 'Purchase', '$7.00', "ABC*PINE'S GYM ANYTOWN 555-5555555 TXUS"),
     [31.5, 749.7, 7.2, 'TOTAL FOR THIS PERIOD:'], [148.1, 749.7, 7.2, '$112.09'],
     [28.5, 720, 9, 'Fees'],
     ...head(702, FEE),
-    ...row(685, FEE, '10/18/2026', 'Cash Advance - Out Of Network Atm Withdrawal Fee', 'Fee', '$3.00', 'SOME ATM 1 MAIN ST ANYTOWN TNUS'),
+    ...row(685, FEE, '10/18/2026', 'Cash Advance - Out Of Network Atm Withdrawal Fee', 'Fee', '$3.00', 'SOME ATM 1 MAIN ST ANYTOWN TXUS'),
     [31.5, 655, 7.2, 'TOTAL FOR THIS PERIOD:'], [155.3, 655, 7.2, '$3.00'],
     [28.5, 620, 9, 'Disputed transactions'],
     ...head(602, [31.5, 209.1, 312.6, 395.7, 429.8]),
@@ -105,13 +105,13 @@ const brief = (p: ReturnType<typeof parsePdfStatement>) => p.txns.map((t) => [t.
 
 const EXPECTED_CARD = [
   ['2026-09-30', 500, 'Card Payment from Secured Account', '', '2222', 'cardPayment'],
-  ['2026-09-29', 12, 'Store Refund Co', 'STORE REFUND CO #12 SOMEWHERE TNUS', '2222', ''],
-  ['2026-10-25', -40, 'Kroger', 'KROGER #123 ANYTOWN TNUS', '2222', ''],
-  ['2026-10-24', -35.1, 'Shell Oil', 'SHELL OIL 57444 ANYTOWN TNUS', '2222', ''],
-  ['2026-10-20', -9.99, 'Taco Bell', 'TACO BELL #999 ANYTOWN TNUS', '2222', ''],
-  ['2026-10-18', -20, 'Cash Advance - Out Of Network Atm Withdrawal', 'SOME ATM 1 MAIN ST ANYTOWN TNUS', '2222', 'atm'],
-  ['2026-10-02', -7, "Abc*Gold's Gym Anytown", "ABC*GOLD'S GYM ANYTOWN 555-5555555 TNUS", '2222', ''],
-  ['2026-10-18', -3, 'Cash Advance - Out Of Network Atm Withdrawal Fee', 'SOME ATM 1 MAIN ST ANYTOWN TNUS', '2222', 'fee'],
+  ['2026-09-29', 12, 'Store Refund Co', 'STORE REFUND CO #12 SOMEWHERE TXUS', '2222', ''],
+  ['2026-10-25', -40, 'Kroger', 'KROGER #123 ANYTOWN TXUS', '2222', ''],
+  ['2026-10-24', -35.1, 'Shell Oil', 'SHELL OIL 57444 ANYTOWN TXUS', '2222', ''],
+  ['2026-10-20', -9.99, 'Taco Bell', 'TACO BELL #999 ANYTOWN TXUS', '2222', ''],
+  ['2026-10-18', -20, 'Cash Advance - Out Of Network Atm Withdrawal', 'SOME ATM 1 MAIN ST ANYTOWN TXUS', '2222', 'atm'],
+  ['2026-10-02', -7, "Abc*Pine's Gym Anytown", "ABC*PINE'S GYM ANYTOWN 555-5555555 TXUS", '2222', ''],
+  ['2026-10-18', -3, 'Cash Advance - Out Of Network Atm Withdrawal Fee', 'SOME ATM 1 MAIN ST ANYTOWN TXUS', '2222', 'fee'],
   ['2026-09-29', 1000, 'Transfer from Checking Account', '', '4444', 'transfer'],
   ['2026-09-30', -500, 'Credit Builder Payment', '', '4444', 'transfer'],
   ['2026-10-01', -100, 'Transfer to Checking Account', '', '4444', 'transfer'],
@@ -156,7 +156,7 @@ describe('PDF statements', () => {
       [40, 620, 10, 'ELECTRONIC WITHDRAWALS'],
       ...hdr(606),
       ...r(592, '12/20', 'ONLINE PAYMENT TO CREDIT CARD 1234', '200.00'),
-      ...r(580, '01/05', 'WALMART #1234 ANYTOWN TN', '45.10'),
+      ...r(580, '01/05', 'WALMART #1234 ANYTOWN TX', '45.10'),
       [110, 570, 7, 'Card purchase 01/04'],
       ...r(556, 'Jan 6', 'COFFEE HOUSE', '4.25'),
       [40, 542, 8, 'Total Electronic Withdrawals'], [520, 542, 8, '$249.35'],
@@ -166,7 +166,7 @@ describe('PDF statements', () => {
       ['2026-12-26', 1500, 'ACME CORP PAYROLL PPD ID 123', '', '9876', ''],
       ['2027-01-09', 1500, 'ACME CORP PAYROLL PPD ID 123', '', '9876', ''],
       ['2026-12-20', -200, 'ONLINE PAYMENT TO CREDIT CARD 1234', '', '9876', ''],
-      ['2027-01-05', -45.1, 'WALMART #1234 ANYTOWN TN', 'Card purchase 01/04', '9876', ''],
+      ['2027-01-05', -45.1, 'WALMART #1234 ANYTOWN TX', 'Card purchase 01/04', '9876', ''],
       ['2027-01-06', -4.25, 'COFFEE HOUSE', '', '9876', ''],
     ]);
     expect(p.pdf).toMatchObject({ checked: 2, matched: 2 });
@@ -205,7 +205,7 @@ describe('PDF statements', () => {
     expect(moneyValue('-$2,345.67')).toEqual({ v: -2345.67 });
     expect(moneyValue('(45.10)')).toEqual({ v: -45.1 });
     expect(moneyValue('45.10 CR')).toEqual({ v: 45.1, marker: 'cr' });
-    expect(moneyValue('$22.49 10/25/2026')).toEqual({ v: 22.49 });
+    expect(moneyValue('$12.34 10/05/2026')).toEqual({ v: 12.34 });
     expect(moneyValue('(844) 244-6363')).toBeNull();
     expect(moneyValue('29.99%')).toBeNull();
     expect(moneyValue('1234')).toBeNull();
@@ -220,7 +220,7 @@ describe('importing a PDF statement', () => {
       { id: 'ff', name: 'Fast Food', amount: 60, rule: { type: 'perpay' } },
     ];
     d.order.extras = d.extras.map((x) => x.id);
-    d.bills = [{ id: 'gym', name: 'Golds', amount: 7, rule: { type: 'monthly_dom', dom: 2 } }];
+    d.bills = [{ id: 'gym', name: 'Pines', amount: 7, rule: { type: 'monthly_dom', dom: 2 } }];
     const log = (id: string, extraId: string, amount: number, note: string): SpendEntry => ({ id, extraId, extraName: extraId, amount, entryType: 'spend', date: '2026-08-01', note, createdAt: '' });
     d.spendEntries = [
       ...[11.2, 15.8, 9.9, 13.4, 12.5].map((a, i) => log(`t${i}`, 'ff', a, 'taco bell')),
@@ -237,10 +237,10 @@ describe('importing a PDF statement', () => {
     expect(by('Card Payment').txn.how).toBe('card payment');
     expect(by('Credit Builder Payment').txn.how).toBe('transfer');
     expect(plan.items.filter((i) => i.txn.how === 'transfer')).toHaveLength(3);
-    expect(by('GOLD').txn.how).toBe('bill:Golds');
+    expect(by('PINE').txn.how).toBe('bill:Pines');
     expect(by('KROGER')).toMatchObject({ action: 'log', extraId: 'groc' });
     expect(by('TACO BELL')).toMatchObject({ action: 'log', extraId: 'ff' });
-    expect(by('KROGER').txn.description).toBe('KROGER #123 ANYTOWN TNUS');
+    expect(by('KROGER').txn.description).toBe('KROGER #123 ANYTOWN TXUS');
     expect(by('ATM fee').txn).toMatchObject({ merchant: 'ATM fee', kind: 'fee', status: 'review' });
     applyImport(d, plan, '2026-11-06T12:00:00Z');
     const again = planImport(d, parsePdfStatement(toItems(CARD_STATEMENT)), '2026-11-06');
